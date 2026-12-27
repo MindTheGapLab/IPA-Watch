@@ -354,7 +354,7 @@
 "folder-main-list" = "Hauptliste";
 "folder-rename" = "Ordner umbenennen";
 
-"source-too-large" = "Diese Quelle ist zu groß. IPA Watch liest Kataloge bis 8 MB und 500 Apps.";
+"source-too-large" = "Diese Quelle ist zu groß. IPA Watch liest Kataloge bis 16 MB und 1500 Apps.";
 "source-invalid-format" = "Dieser Link lieferte keine lesbare AltStore- oder SideStore-Quelle.";
 "source-saved" = "Quelle gespeichert. Ihre Apps stehen unter Quellen; keine wurde zu Meine Apps hinzugefügt.";
 "source-catalog-url" = "Katalog-URL der Quelle";

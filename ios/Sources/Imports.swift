@@ -48,20 +48,27 @@ func sourceVariant(_ bundleID: String, _ label: String) -> String {
     bundleID.lowercased() + "|" + label.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
 }
 
+enum SourceCatalogLimits {
+    static let bytes = 16 * 1024 * 1024
+    static let rawEntries = 15_000
+    static let uniqueApps = 1_500
+}
+
 func sourceApps(_ data: Data, url: URL? = nil, filename: String? = nil) throws -> [TrackedApp] {
-    guard data.count <= 8 * 1024 * 1024 else { throw ImportError.sourceTooLarge }
+    guard data.count <= SourceCatalogLimits.bytes else { throw ImportError.sourceTooLarge }
     guard let object = try? JSONSerialization.jsonObject(with: data),
           let json = object as? [String: Any],
           let apps = json["apps"] as? [Any] else { throw ImportError.sourceFormat }
-    guard apps.count <= 500 else { throw ImportError.sourceTooLarge }
+    guard apps.count <= SourceCatalogLimits.rawEntries else { throw ImportError.sourceTooLarge }
     var seen: Set<String> = []
     let catalogID = url?.absoluteString ?? filename.map { "file:" + $0.lowercased() } ?? "legacy-local-catalog"
     let catalogName = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url?.host ?? filename
-    return apps.compactMap { value in
+    return try apps.compactMap { value in
         guard let app = value as? [String: Any],
               let bundleId = app["bundleIdentifier"] as? String, !bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let name = app["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               seen.insert(sourceVariant(bundleId, name)).inserted else { return nil }
+        guard seen.count <= SourceCatalogLimits.uniqueApps else { throw ImportError.sourceTooLarge }
         let versions = (app["versions"] as? [[String: Any]] ?? []) + [app]
         let releases: [Release] = versions.prefix(500).compactMap { version in
             guard let tag = version["version"] as? String, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -111,7 +118,7 @@ final class SourceClient {
                     throw ImportError.sourceUnavailable
                 }
                 guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                      size <= 8 * 1024 * 1024 else { throw ImportError.sourceTooLarge }
+                      size <= SourceCatalogLimits.bytes else { throw ImportError.sourceTooLarge }
                 return try sourceApps(Data(contentsOf: file), url: url)
             } catch let error as ImportError {
                 throw error

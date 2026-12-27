@@ -415,7 +415,7 @@
 
 "folder-also-in" = "Also in {names}";
 
-"source-too-large" = "This source is too large. IPA Watch can read catalogs up to 8 MB and 500 apps.";
+"source-too-large" = "This source is too large. IPA Watch can read catalogs up to 16 MB and 1,500 apps.";
 "source-invalid-format" = "This link did not return a readable AltStore or SideStore source.";
 "source-saved" = "Source saved. Its apps are in Sources; none were added to My Apps.";
 "source-catalog-url" = "Source catalog URL";

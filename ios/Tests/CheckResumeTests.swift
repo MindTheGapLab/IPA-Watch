@@ -85,7 +85,7 @@ final class CheckResumeTests: XCTestCase {
     @MainActor
     func testCancelledBatchKeepsFinishedIDsAndResumesTheRestOnce() async throws {
         let defaults = try makeDefaults()
-        let apps = makeApps(5)
+        let apps = makeApps(7)
         defaults.set(try JSONEncoder().encode(apps), forKey: "ipa-watch-v1")
         defaults.set(false, forKey: "ipa-watch-periodic")
         CheckResumeFixtureProtocol.reset()
@@ -132,7 +132,7 @@ final class CheckResumeTests: XCTestCase {
             let count = CheckResumeFixtureProtocol.requestCount(repo: app.id)
             XCTAssertTrue((1...2).contains(count), "\(app.id) should resume once if unfinished.")
         }
-        XCTAssertEqual(CheckResumeFixtureProtocol.peakRequests, 4)
+        XCTAssertEqual(CheckResumeFixtureProtocol.peakRequests, 6)
     }
 
     @MainActor
@@ -179,6 +179,33 @@ final class CheckResumeTests: XCTestCase {
         XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[0].id), 1)
         XCTAssertEqual(beginCount, 2)
         XCTAssertEqual(ended, [token, token])
+    }
+
+    @MainActor
+    func testCanceledIndividualCheckDoesNotCountAsCheckedInBatch() async throws {
+        let defaults = try makeDefaults()
+        let apps = makeApps(2)
+        defaults.set(try JSONEncoder().encode(apps), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        CheckResumeFixtureProtocol.reset()
+        CheckResumeFixtureProtocol.delay = 0.5
+        let store = makeStore(defaults)
+        let individual = Task { await store.check(apps[0].id, refresh: true) }
+        for _ in 0..<200 where CheckResumeFixtureProtocol.requestCount(repo: apps[0].id) == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[0].id), 1)
+        let batch = Task { await store.checkAll() }
+        for _ in 0..<200 where CheckResumeFixtureProtocol.requestCount(repo: apps[1].id) == 0 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[1].id), 1)
+        individual.cancel()
+        await individual.value
+        let done = await batch.value
+        XCTAssertTrue(done)
+        XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[0].id), 2)
+        XCTAssertEqual(store.checkProgress?.completed, apps.count)
     }
 
     private func catalogEntry(_ name: String, version: String, url: URL) -> TrackedApp {

@@ -354,7 +354,7 @@
 "folder-main-list" = "メインリスト";
 "folder-rename" = "フォルダ名を変更";
 
-"source-too-large" = "このソースは大きすぎます。IPA Watch は最大8MB・500アプリのカタログを読み取れます。";
+"source-too-large" = "このソースは大きすぎます。IPA Watch は最大16MB・1,500アプリのカタログを読み取れます。";
 "source-invalid-format" = "このリンクは有効な AltStore / SideStore ソースを返しませんでした。";
 "source-saved" = "ソースを保存しました。アプリは「ソース」に表示され、「マイアプリ」には追加されません。";
 "source-catalog-url" = "ソースカタログのURL";

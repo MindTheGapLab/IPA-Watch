@@ -354,7 +354,7 @@
 "folder-main-list" = "Lista principal";
 "folder-rename" = "Cambiar nombre de carpeta";
 
-"source-too-large" = "Esta fuente es demasiado grande. IPA Watch puede leer catálogos de hasta 8 MB y 500 apps.";
+"source-too-large" = "Esta fuente es demasiado grande. IPA Watch puede leer catálogos de hasta 16 MB y 1500 apps.";
 "source-invalid-format" = "Este enlace no devolvió una fuente AltStore o SideStore válida.";
 "source-saved" = "Fuente guardada. Sus apps están en Fuentes; ninguna se añadió a Mis apps.";
 "source-catalog-url" = "URL del catálogo de la fuente";

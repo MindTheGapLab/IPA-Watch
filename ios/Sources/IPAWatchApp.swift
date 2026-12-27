@@ -879,7 +879,7 @@ final class WatchStore: ObservableObject {
             let data = try await Task.detached {
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                let limit = 8 * 1024 * 1024
+                let limit = SourceCatalogLimits.bytes
                 let file = try FileHandle(forReadingFrom: url)
                 defer { try? file.close() }
                 var data = Data()
@@ -986,13 +986,15 @@ final class WatchStore: ObservableObject {
                 let data = try await Task.detached {
                     let scoped = url.startAccessingSecurityScopedResource()
                     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-                    let limit = 8 * 1024 * 1024
+                    let limit = isInventory ? 8 * 1024 * 1024 : SourceCatalogLimits.bytes
                     let file = try FileHandle(forReadingFrom: url)
                     defer { try? file.close() }
                     var data = Data()
                     while let chunk = try file.read(upToCount: min(64 * 1024, limit + 1 - data.count)), !chunk.isEmpty {
                         data.append(chunk)
-                        guard data.count <= limit else { throw ImportError.invalidSource }
+                        guard data.count <= limit else {
+                            throw isInventory ? ImportError.invalidSource : ImportError.sourceTooLarge
+                        }
                     }
                     return data
                 }.value
@@ -1001,6 +1003,10 @@ final class WatchStore: ObservableObject {
                 } else {
                     sourcePreview = try sourceApps(data, filename: url.lastPathComponent)
                 }
+            } catch ImportError.sourceTooLarge {
+                importCount = nil
+                importFailed = 0
+                notice = "source-too-large"
             } catch {
                 importCount = nil
                 importFailed = 0
@@ -2046,6 +2052,8 @@ final class WatchStore: ObservableObject {
         checkBackground.end(id)
     }
 
+    private static let concurrentCheckLimit = 6
+
     private enum CheckWorkItem: Sendable {
         case app(String)
         case catalog(URL)
@@ -2081,7 +2089,7 @@ final class WatchStore: ObservableObject {
         let packageBatch = CheckPackageBatch { [websites] asset in
             try await websites.verifyPackage(asset)
         }
-        // Apps get first choice of all four slots. As soon as every app has
+        // Apps get first choice of all six slots. As soon as every app has
         // been dispatched, idle slots refresh sources while slower apps finish.
         // Catalog and app checks share the same URL snapshot.
         let items = initial.remainingIDs.map(CheckWorkItem.app) +
@@ -2089,7 +2097,7 @@ final class WatchStore: ObservableObject {
         var queue = items.makeIterator()
         await withTaskCancellationHandler {
             await withTaskGroup(of: Void.self) { group in
-                for _ in 0..<4 {
+                for _ in 0..<Self.concurrentCheckLimit {
                     guard let item = queue.next() else { break }
                     group.addTaskUnlessCancelled {
                         await self.runCheckWorkItem(item, refresh: refresh, catalogBatch: catalogBatch, packageBatch: packageBatch)
@@ -2154,12 +2162,15 @@ final class WatchStore: ObservableObject {
             finishQueuedCheck(id)
             return
         }
-        if pending.contains(id) {
-            while pending.contains(id), !Task.isCancelled {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            if !Task.isCancelled { finishQueuedCheck(id) }
-        } else if await check(id, refresh: refresh, catalogBatch: catalogBatch, packageBatch: packageBatch) {
+        let overlapped = pending.contains(id)
+        while pending.contains(id), !Task.isCancelled {
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        guard !Task.isCancelled else { return }
+        // A separate check may have been canceled. Its disappearance from
+        // pending is not a result. Reuse any fresh response, but do not count an
+        // item as done until this queue has processed it.
+        if await check(id, refresh: refresh && !overlapped, catalogBatch: catalogBatch, packageBatch: packageBatch) {
             finishQueuedCheck(id)
         } else if !Task.isCancelled, !apps.contains(where: { $0.id == id && $0.monitorsUpdates }) {
             finishQueuedCheck(id)

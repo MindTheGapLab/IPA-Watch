@@ -199,7 +199,7 @@ final class SourceCatalogTests: XCTestCase {
     }
 
     func testCatalogErrorsAreDistinctForSizeAndFormat() throws {
-        let oversized = Data(repeating: 0x20, count: 8 * 1024 * 1024 + 1)
+        let oversized = Data(repeating: 0x20, count: SourceCatalogLimits.bytes + 1)
         XCTAssertThrowsError(try sourceApps(oversized)) { error in
             guard case ImportError.sourceTooLarge = error else {
                 return XCTFail("Expected sourceTooLarge, got \(error)")
@@ -215,8 +215,20 @@ final class SourceCatalogTests: XCTestCase {
                 return XCTFail("Expected sourceFormat, got \(error)")
             }
         }
-        let many = (0...500).map { entry(name: "App \($0)", bundle: "com.example.app\($0)") }
+        let many = (0...SourceCatalogLimits.uniqueApps).map { entry(name: "App \($0)", bundle: "com.example.app\($0)") }
         XCTAssertThrowsError(try sourceApps(try catalogData(name: "Too Many", apps: many))) { error in
+            guard case ImportError.sourceTooLarge = error else {
+                return XCTFail("Expected sourceTooLarge, got \(error)")
+            }
+        }
+    }
+
+    func testCatalogCountsUniqueAppsAfterDeduplicationAndBoundsRawEntries() throws {
+        let catalog = (0..<832).map { entry(name: "App \($0)", bundle: "com.example.app\($0)") }
+        let repeated = (0..<11_000).map { catalog[$0 % catalog.count] }
+        XCTAssertEqual(try sourceApps(catalogData(name: "Large catalog", apps: repeated)).count, 832)
+        let tooManyRecords = Array(repeating: catalog[0], count: SourceCatalogLimits.rawEntries + 1)
+        XCTAssertThrowsError(try sourceApps(catalogData(name: "Oversized catalog", apps: tooManyRecords))) { error in
             guard case ImportError.sourceTooLarge = error else {
                 return XCTFail("Expected sourceTooLarge, got \(error)")
             }
