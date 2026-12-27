@@ -108,6 +108,18 @@ enum WidgetSigningPlan {
         return best[0].0
     }
 
+    // Only selects input for the existing ordinary root-only signer. This is
+    // not an entitlement/installation authorization decision. The profile
+    // must be Apple-verified and bound to the selected certificate; iOS still
+    // validates eligibility. Widget and explicit retarget plans remain strict.
+    static func ordinarySignerInput(bundleID: String, preferred: Profile, saved: [Profile],
+                                    certificate: Data, now: Date) throws -> Profile? {
+        if let matching = try selectPrimary(bundleID: bundleID, preferred: preferred, saved: saved,
+                                            certificate: certificate, now: now) { return matching }
+        if preferred.whyIncompatible(bundleID, cert: certificate, now: now) == .bundleIdentifier { return preferred }
+        return nil
+    }
+
     struct Selection {
         let target: Target
         let profile: Profile

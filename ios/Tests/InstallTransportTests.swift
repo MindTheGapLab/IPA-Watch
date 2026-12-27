@@ -1,0 +1,13 @@
+#if IPA_WATCH_ONDEVICE_INSTALL
+import XCTest
+@testable import IPAWatch
+final class InstallTransportTests: XCTestCase {
+    func testPreserveExistingHTTPSAndRequireExplicitPairingPreference() {
+        XCTAssertEqual(InstallTransport.resolve(hasHTTPS: true, hasPairing: true, preferPaired: false), .https)
+        XCTAssertEqual(InstallTransport.resolve(hasHTTPS: true, hasPairing: true, preferPaired: true), .paired)
+        XCTAssertEqual(InstallTransport.resolve(hasHTTPS: false, hasPairing: true, preferPaired: false), .paired)
+        XCTAssertEqual(InstallTransport.resolve(hasHTTPS: true, hasPairing: false, preferPaired: true), .https)
+        XCTAssertEqual(InstallTransport.resolve(hasHTTPS: false, hasPairing: false, preferPaired: true), .unavailable)
+    }
+}
+#endif

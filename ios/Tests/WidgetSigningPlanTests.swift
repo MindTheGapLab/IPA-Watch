@@ -137,6 +137,18 @@ final class WidgetSigningPlanTests: XCTestCase {
         XCTAssertThrowsError(try WidgetSigningPlan.retarget(malformed, originalRoot: oldID, replacementRoot: newID))
     }
 
+    func testOrdinarySignerPreservesLegacyInputWithoutRetargetingOrWeakeningStrictPlan() throws {
+        let original = try profile("org.ipawatch.unrelated")
+        let exact = try profile(app.bundleID)
+        let expired = try profile("org.ipawatch.unrelated", expire: true)
+        let wrongCertificate = try profile("org.ipawatch.unrelated", cert: Data([0]))
+        XCTAssertNil(try WidgetSigningPlan.selectPrimary(bundleID: app.bundleID, preferred: original, saved: [], certificate: cert, now: date))
+        XCTAssertEqual(try WidgetSigningPlan.ordinarySignerInput(bundleID: app.bundleID, preferred: original, saved: [], certificate: cert, now: date)?.path, original.path)
+        XCTAssertEqual(try WidgetSigningPlan.ordinarySignerInput(bundleID: app.bundleID, preferred: original, saved: [exact], certificate: cert, now: date)?.path, exact.path)
+        XCTAssertNil(try WidgetSigningPlan.ordinarySignerInput(bundleID: app.bundleID, preferred: expired, saved: [], certificate: cert, now: date))
+        XCTAssertNil(try WidgetSigningPlan.ordinarySignerInput(bundleID: app.bundleID, preferred: wrongCertificate, saved: [], certificate: cert, now: date))
+    }
+
     func testUnauthorizedGroupAndUnrecognizedLayoutAreDenied() throws {
         XCTAssertThrowsError(try select([profile(widget.bundleID, ["group.other"])]))
         let irregular = WidgetSigningPlan.Target(path: "Other/Fixture.appex", bundleID: widget.bundleID, originalEntitlements: [:])

@@ -35,6 +35,24 @@ enum WidgetSigningOperation {
         return try .init(path: path.path, plist: plist(verified))
     }
 
+    static func automaticPrimary(bundleID: String, preferred: URL, additional: [URL],
+                                 identity: URL, password: String) throws -> URL {
+        guard let certificate = Zsign.localP12Certificate(identity.path, password: password) else {
+            throw WidgetSigningError.invalidIdentity
+        }
+        let main = try loadProfile(preferred)
+        let saved = try additional.map(loadProfile)
+        let now = Date()
+        do {
+            guard let profile = try WidgetSigningPlan.ordinarySignerInput(bundleID: bundleID, preferred: main,
+                saved: saved, certificate: certificate, now: now) else {
+                throw WidgetSigningError.primaryProfileMismatch(bundleID, main.whyIncompatible(bundleID, cert: certificate, now: now) ?? .bundleIdentifier,
+                                                               main.diagnosticScope, saved.count)
+            }
+            return URL(fileURLWithPath: profile.path)
+        } catch WidgetSigningPlan.Failure.ambiguousProfile { throw WidgetSigningError.ambiguousProfile }
+    }
+
     static func explicitBundleID(for profile: URL) throws -> String? {
         let scope = try loadProfile(profile).diagnosticScope
         return WidgetSigningPlan.validBundleIdentifier(scope) ? scope : nil

@@ -701,3 +701,16 @@
 "theme-original-ready" = "تم تنزيل الثيم الأصلي";
 "theme-original-download-failed" = "تعذّر التنزيل أو التحقق؛ حاول مرة ثانية.";
 "theme-original-source" = "العمل الأصلي · معرض TendieMaker";
+
+"local-sign-advanced" = "إعدادات التوقيع المتقدمة";
+"local-sign-add-needed-profile" = "إضافة البروفايل المطلوب";
+"local-sign-profile-added" = "تم حفظ البروفايل. اضغط توقيع وتثبيت مرة أخرى.";
+"local-paired-prefer" = "جرّب التثبيت بالاقتران (بيتا)";
+"local-paired-requires-tunnel" = "يستخدم اقتران الآيفون والنفق المحلي دون إعداد HTTPS لهذا المسار.";
+"local-paired-needs-setup" = "اربط الآيفون من الإعدادات وشغّل النفق المحلي، أو اضبط التثبيت المحلي من الإعدادات المتقدمة.";
+"local-paired-unavailable" = "تعذر الاتصال بالاقتران. تحقق من النفق المحلي. لم يُرسل طلب تثبيت.";
+"local-paired-staging-failed" = "تعذر نقل ملف IPA الموقع. لم يُرسل طلب تثبيت.";
+"local-paired-submitted-unverified" = "تم إرسال طلب التثبيت لكن لم يتم التحقق من النتيجة. تحقق من الشاشة الرئيسية قبل المحاولة مرة أخرى.";
+"local-paired-self-update" = "استخدم طريقة تثبيت HTTPS لتحديث IPA Watch نفسه.";
+"local-paired-installing" = "جارٍ التثبيت عبر اقتران الآيفون…";
+"local-paired-verified" = "تم التحقق من التثبيت على هذا الآيفون.";

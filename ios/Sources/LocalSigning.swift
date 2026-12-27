@@ -167,13 +167,19 @@ struct LocalSigningOperation: Sendable {
         let didSignWidgets = false
 #endif
         if !didSignWidgets {
+#if IPA_WATCH_WIDGET_SIGNING
+        let effectiveProfile = try WidgetSigningOperation.automaticPrimary(bundleID: bundle, preferred: profile,
+            additional: WidgetProfileStore.paths(), identity: certificate, password: password)
+#else
+        let effectiveProfile = profile
+#endif
         // Only normal identity-based signing, with no bundle changes or entitlement overrides.
         let embedded = app.appendingPathComponent("embedded.mobileprovision")
         do {
             if fm.fileExists(atPath: embedded.path) { try fm.removeItem(at: embedded) }
         } catch { throw LocalSigningFailure.workspace }
         var callbackResult: Bool?
-        let signed = Zsign.sign(appPath: app.path, provisionPath: profile.path,
+        let signed = Zsign.sign(appPath: app.path, provisionPath: effectiveProfile.path,
                                 p12Path: certificate.path, p12Password: password,
                                 completion: { callbackResult = $0 })
         if let failure = Self.engineFailure(returnedSuccess: signed, callbackResult: callbackResult) {
@@ -181,8 +187,11 @@ struct LocalSigningOperation: Sendable {
         }
         guard bounded(embedded, 4 * 1024 * 1024),
               let embeddedData = try? Data(contentsOf: embedded),
-              let originalData = try? Data(contentsOf: profile),
+              let originalData = try? Data(contentsOf: effectiveProfile),
               embeddedData == originalData,
+              let signedInfoData = try? Data(contentsOf: info),
+              let signedInfo = (try? PropertyListSerialization.propertyList(from: signedInfoData, options: [], format: nil)) as? [String: Any],
+              signedInfo["CFBundleIdentifier"] as? String == bundle,
               fm.fileExists(atPath: app.appendingPathComponent("_CodeSignature/CodeResources").path)
         else { throw LocalSigningFailure.verification }
         }
@@ -518,6 +527,10 @@ struct LocalSigningPage: View {
     @State private var confirmSave = false
     private let keychain = SigningIdentityKeychain()
     @State private var hasPermission = false
+    @State private var showAdvancedSigning = false
+    @State private var missingAdditionalProfile = false
+    @State private var preferPairedInstall = false
+    @State private var needsInstallSetup = false
     @State private var replacementBundleID = ""
     @State private var bundleMessage: LocalizedStringKey?
     @State private var phase: LocalizedStringKey?
@@ -723,7 +736,7 @@ struct LocalSigningPage: View {
                 SecureField("local-sign-password", text: $password)
                     .textContentType(nil)
                     .autocorrectionDisabled()
-                if source == nil {
+                if !useSaved || savedName == nil {
                     Button(LocalizedStringKey(savedName == nil ? "local-sign-save-identity" : "local-sign-replace-identity")) {
                         confirmSave = true
                     }
@@ -742,28 +755,34 @@ struct LocalSigningPage: View {
         .disabled(inProgress)
     }
 
+    private var installTransport: InstallTransport {
+#if IPA_WATCH_DIRECT_SCAN && IPA_WATCH_ONDEVICE_INSTALL
+        return .resolve(hasHTTPS: LoopbackInstallCoordinator.hasChain,
+                        hasPairing: DirectInventory.hasPairing, preferPaired: preferPairedInstall)
+#elseif IPA_WATCH_ONDEVICE_INSTALL
+        return .resolve(hasHTTPS: LoopbackInstallCoordinator.hasChain, hasPairing: false, preferPaired: false)
+#else
+        return .unavailable
+#endif
+    }
+
     @ViewBuilder private var setupSections: some View {
 #if IPA_WATCH_ONDEVICE_INSTALL
-        if source == nil {
+        Section {
+            DisclosureGroup("local-sign-advanced", isExpanded: $showAdvancedSigning) {
 #if IPA_WATCH_WIDGET_SIGNING
-            Section("App & extension profiles") {
                 Button("Add provisioning profiles") { pickingInput = .widgetProfiles }
                 if (try? WidgetProfileStore.paths().isEmpty) == false {
                     Button("Remove saved profiles", role: .destructive) { confirmClearWidgets = true }
                 }
-                if let widgetMessage { Text(verbatim: widgetMessage).font(.footnote) }
-                Text("Add profiles once for apps or extensions. Only matching, verified profiles are used. They stay on this iPhone.")
-                    .font(.footnote).foregroundStyle(.secondary)
-            }
-            .listRowBackground(rowBackdrop)
-            .disabled(inProgress)
+                Text("App & extension profiles").font(.caption).foregroundStyle(.secondary)
 #endif
-            Section("local-install-enrollment") {
                 LocalInstallEnrollmentControls(pickChain: { tlsChainSelection = nil; pickingInput = .tlsChain }, importStatus: tlsChainSelection)
             }
-            .listRowBackground(rowBackdrop)
-            .disabled(inProgress)
+            .accessibilityIdentifier("ipa-watch-signing-advanced")
         }
+        .listRowBackground(rowBackdrop)
+        .disabled(inProgress)
 #endif
     }
 
@@ -772,11 +791,23 @@ struct LocalSigningPage: View {
             Toggle("local-sign-authorization", isOn: $hasPermission)
                 .disabled(inProgress)
 #if IPA_WATCH_ONDEVICE_INSTALL
+#if IPA_WATCH_DIRECT_SCAN
+            if DirectInventory.hasPairing && LoopbackInstallCoordinator.hasChain {
+                Toggle("local-paired-prefer", isOn: $preferPairedInstall)
+                    .accessibilityIdentifier("ipa-watch-prefer-paired-install")
+                    .disabled(inProgress)
+            }
+            if installTransport == .paired {
+                Text("local-paired-requires-tunnel").font(.caption).foregroundStyle(.secondary)
+            }
+#endif
             Button {
-                guard LoopbackInstallCoordinator.hasChain else {
-                    status = "local-install-setup-needed"
+                guard installTransport != .unavailable else {
+                    needsInstallSetup = true
+                    status = "local-paired-needs-setup"
                     return
                 }
+                needsInstallSetup = false
                 start()
             } label: {
                 Label("local-sign-install", systemImage: "signature")
@@ -828,6 +859,19 @@ struct LocalSigningPage: View {
             }
             if let phase { ProgressView(phase) }
             if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
+#if IPA_WATCH_WIDGET_SIGNING
+            if missingAdditionalProfile {
+                Button("local-sign-add-needed-profile") { pickingInput = .widgetProfiles }
+                    .accessibilityIdentifier("ipa-watch-add-needed-profile")
+                    .disabled(inProgress)
+            }
+            if let widgetMessage { Text(verbatim: widgetMessage).font(.footnote) }
+#endif
+#if IPA_WATCH_ONDEVICE_INSTALL
+            if needsInstallSetup {
+                Button("local-sign-advanced") { showAdvancedSigning = true }
+            }
+#endif
             if let file {
                 ShareLink(item: file) { Label("local-sign-save", systemImage: "square.and.arrow.up") }
             }
@@ -843,7 +887,11 @@ struct LocalSigningPage: View {
         guard !urls.isEmpty else { return }
 #if IPA_WATCH_WIDGET_SIGNING
         if kind == .widgetProfiles {
-            do { widgetMessage = "Saved extension profiles: " + String(try WidgetProfileStore.add(urls)) }
+            do {
+                widgetMessage = "Saved profiles: " + String(try WidgetProfileStore.add(urls))
+                missingAdditionalProfile = false
+                status = "local-sign-profile-added"
+            }
             catch { widgetMessage = "These profiles could not be saved. Choose valid Apple provisioning profiles." }
             return
         }
@@ -1134,6 +1182,8 @@ struct LocalSigningPage: View {
         discardOutput()
         let localIPA = inputs[.ipa]
         let chosen = source
+        let transport = installTransport
+        missingAdditionalProfile = false
         let trimmedBundleID = replacementBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let overrideID: String? = trimmedBundleID.isEmpty ? nil : trimmedBundleID
 #if IPA_WATCH_WIDGET_SIGNING
@@ -1205,6 +1255,21 @@ struct LocalSigningPage: View {
                 } else {
 #if IPA_WATCH_ONDEVICE_INSTALL
                     phase = "local-sign-preparing-install"
+#if IPA_WATCH_DIRECT_SCAN
+                    if transport == .paired {
+                        phase = "local-paired-installing"
+                        defer { try? FileManager.default.removeItem(at: signed.deletingLastPathComponent()) }
+                        do {
+                            try await DirectInventory.installSignedPackage(signed, expectedBundleID: overrideID ?? chosen?.bundleID)
+                            status = "local-paired-verified"
+                        } catch let err as PairedInstallFailure {
+                            status = LocalizedStringKey(err.rawValue)
+                        } catch {
+                            status = "local-paired-unavailable"
+                        }
+                        return
+                    }
+#endif
                     do {
                         let launch = try await LoopbackInstallCoordinator.shared.start(signedIPA: signed, expectedBundleID: overrideID ?? chosen?.bundleID)
                         openURL(launch) { accepted in
@@ -1238,6 +1303,7 @@ struct LocalSigningPage: View {
                 if let problem = error as? WidgetSigningError {
                     switch problem {
                     case .primaryProfileMismatch(let id, let reason, let scope, let savedCount):
+                        missingAdditionalProfile = true
                         switch reason {
                         case .expired:
                             status = "The main app provisioning profile has expired. Choose a current profile for this app."
@@ -1249,7 +1315,9 @@ struct LocalSigningPage: View {
                             status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Profile scope: " + scope + ". Additional saved profiles checked: " + String(savedCount) + ". No authorized match (PROFILE-01).")
                         }
                     case .missingWidgetProfile(let id):
-                        status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ". Add it under Signing & Installation → App & extension profiles.")
+                        missingAdditionalProfile = true
+                        status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ".")
+
                     case .ambiguousProfile:
                         status = "More than one saved profile matches. Check the saved profiles or choose the main profile explicitly."
                     case .invalidProfile:

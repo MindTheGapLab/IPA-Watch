@@ -698,3 +698,16 @@
 "theme-original-ready" = "Original theme downloaded";
 "theme-original-download-failed" = "Download or verification failed. Try again.";
 "theme-original-source" = "Original artwork · TendieMaker Gallery";
+
+"local-sign-advanced" = "Advanced signing settings";
+"local-sign-add-needed-profile" = "Add required profile";
+"local-sign-profile-added" = "Profile saved. Tap Sign & Install again.";
+"local-paired-prefer" = "Try paired installation (Beta)";
+"local-paired-requires-tunnel" = "Uses your paired iPhone and local tunnel; no HTTPS setup required for this route.";
+"local-paired-needs-setup" = "Pair this iPhone in Settings and connect the local tunnel first, or configure local installation in Advanced.";
+"local-paired-unavailable" = "Paired installation could not connect. Check the local tunnel. No install was submitted.";
+"local-paired-staging-failed" = "Could not transfer the signed IPA. No install was submitted.";
+"local-paired-submitted-unverified" = "Install request sent, but the result could not be verified. Check the Home Screen before retrying.";
+"local-paired-self-update" = "Use the HTTPS installation method to update IPA Watch itself.";
+"local-paired-installing" = "Installing through paired iPhone…";
+"local-paired-verified" = "Installation verified on this iPhone.";
