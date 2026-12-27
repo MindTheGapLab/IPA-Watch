@@ -2288,11 +2288,9 @@ struct WatchView: View {
         case .lighthouse:
             return AnyView(LighthouseBackground(stillOnly: true))
         case .snow:
-            return AnyView(SnowBackground(lighting: snowLighting)
-                .environment(\.accessibilityReduceMotion, true))
+            return AnyView(SnowBackground(lighting: snowLighting, stillOnly: true))
         case .aurora:
-            return AnyView(AuroraBackground(palette: auroraPalette)
-                .environment(\.accessibilityReduceMotion, true))
+            return AnyView(AuroraBackground(palette: auroraPalette, stillOnly: true))
         case .neonOrbit:
             return AnyView(WatchGalleryPhotoPreview(source: .original(.icu, ready: originalThemeAssets.ready.contains(.icu)), symbol: icon))
         case .firelight:
@@ -5899,6 +5897,7 @@ private enum SnowLighting: String {
 
 private struct SnowBackground: View {
     let lighting: SnowLighting
+    var stillOnly = false
 
     private var sky: [Color] {
         if lighting == .day {
@@ -5924,8 +5923,8 @@ private struct SnowBackground: View {
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: reduceMotion || scenePhase != .active)) { timeline in
-            let phase = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: stillOnly || reduceMotion || scenePhase != .active)) { timeline in
+            let phase = (stillOnly || reduceMotion) ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
                 .truncatingRemainder(dividingBy: 24) / 24
             ZStack {
                 LinearGradient(colors: sky, startPoint: .top, endPoint: .bottom)
@@ -6142,6 +6141,7 @@ extension AuroraPalette {
 // Original procedural ember-and-flame artwork. No external wallpaper assets or video.
 private struct AuroraBackground: View {
     let palette: AuroraPalette
+    var stillOnly = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -6163,8 +6163,8 @@ private struct AuroraBackground: View {
     }
 
     private var ribbons: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: reduceMotion || scenePhase != .active)) { timeline in
-            let phase = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: stillOnly || reduceMotion || scenePhase != .active)) { timeline in
+            let phase = (stillOnly || reduceMotion) ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
                 .truncatingRemainder(dividingBy: 24) * 2 * Double.pi / 24
             ZStack {
                 RadialGradient(colors: [palette.highlight.opacity(0.20 + 0.14 * sin(phase)), .clear],
