@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "Signé. Le nom d’hôte local n’a pas pu être résolu après plusieurs tentatives (DNS-03).";
 
 "local-sign-files-location" = "Enregistré dans Fichiers → Sur mon iPhone → IPA Watch → Signed ou Output.";
+
+"sign-motion-input" = "Fichier";
+"sign-motion-download" = "Télécharger";
+"sign-motion-sign" = "Signer";
+"sign-motion-install" = "Installer";
+"sign-motion-waiting" = "En attente";
+"sign-motion-active" = "En cours";
+"sign-motion-complete" = "Terminé";
+"sign-motion-confirm" = "Confirmer dans iOS";
+"sign-motion-stopped" = "Arrêté";
+"sign-motion-skipped" = "Ignoré";

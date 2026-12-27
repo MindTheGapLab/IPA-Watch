@@ -788,6 +788,7 @@ struct LocalSigningPage: View {
     @State private var replacementBundleID = ""
     @State private var bundleMessage: LocalizedStringKey?
     @State private var phase: LocalizedStringKey?
+    @State private var signingMotion: IPAWatchSigningMotion?
     @State private var status: LocalizedStringKey?
     @State private var file: URL?
     @State private var confirmDelivery = false
@@ -1116,6 +1117,9 @@ struct LocalSigningPage: View {
                     .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
                     .accessibilityIdentifier("ipa-watch-local-sign-export")
             }
+            IPAWatchSigningMotionRail(motion: signingMotion, localInput: source == nil, hasPackage: hasPackage)
+                .padding(.vertical, 8)
+                .accessibilityIdentifier("ipa-watch-signing-journey")
             if let phase { ProgressView(phase) }
             if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
 #if IPA_WATCH_DIRECT_SCAN && IPA_WATCH_ONDEVICE_INSTALL
@@ -1365,6 +1369,7 @@ struct LocalSigningPage: View {
     }
 
     private func discardOutput() {
+        signingMotion = nil
         if let file { IPAUserFiles.removeTemporaryWorkspace(containing: file, prefix: "IPAWatchSigned-") }
         file = nil
     }
@@ -1523,8 +1528,16 @@ struct LocalSigningPage: View {
         password = ""
         status = nil
         phase = chosen == nil ? "local-sign-signing" : "downloading-ipa"
+        let motionID = UUID()
+        signingMotion = IPAWatchSigningMotion(id: motionID, localInput: chosen == nil, exportOnly: exportOnly,
+            stage: chosen == nil ? .signing : .input, outcome: .running)
         Task { @MainActor in
-            defer { phase = nil }
+            defer {
+                if signingMotion?.id == motionID && signingMotion?.outcome == .running {
+                    signingMotion?.outcome = .stopped
+                }
+                phase = nil
+            }
             let directory = FileManager.default.temporaryDirectory
                 .appendingPathComponent("IPAWatchSource-" + UUID().uuidString, isDirectory: true)
             defer {
@@ -1561,6 +1574,7 @@ struct LocalSigningPage: View {
                     return
                 }
                 phase = "local-sign-signing"
+                if signingMotion?.id == motionID { signingMotion?.stage = .signing }
                 let certificate: URL
                 let profile: URL
                 let secret: String
@@ -1594,8 +1608,11 @@ struct LocalSigningPage: View {
                 } catch { throw LocalSigningFailure.export }
                 file = signed
                 if exportOnly {
+                    if signingMotion?.id == motionID { signingMotion?.outcome = .exported }
                     status = "local-sign-ready"
                 } else {
+                    // The retained verified signed IPA is real; installation is not yet complete.
+                    if signingMotion?.id == motionID { signingMotion?.stage = .install }
 #if IPA_WATCH_ONDEVICE_INSTALL
                     phase = "local-sign-preparing-install"
 #if IPA_WATCH_DIRECT_SCAN
@@ -1604,6 +1621,7 @@ struct LocalSigningPage: View {
                         defer { IPAUserFiles.removeTemporaryWorkspace(containing: signed, prefix: "IPAWatchSigned-") }
                         do {
                             try await DirectInventory.installSignedPackage(signed, expectedBundleID: overrideID ?? chosen?.bundleID)
+                            if signingMotion?.id == motionID { signingMotion?.outcome = .verified }
                             status = "local-paired-verified"
                         } catch let err as PairedInstallFailure {
                             status = LocalizedStringKey(err.rawValue)
@@ -1615,7 +1633,11 @@ struct LocalSigningPage: View {
 #endif
                     do {
                         let launch = try await LoopbackInstallCoordinator.shared.start(signedIPA: signed, expectedBundleID: overrideID ?? chosen?.bundleID)
+                        if signingMotion?.id == motionID { signingMotion?.outcome = .handingOff }
                         openURL(launch) { accepted in
+                            if signingMotion?.id == motionID {
+                                signingMotion?.outcome = accepted ? .confirmIOS : .stopped
+                            }
                             status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
                         }
                     } catch {
@@ -1630,7 +1652,11 @@ struct LocalSigningPage: View {
                     phase = "local-sign-preparing-install"
                     do {
                         let link = try await delivery.prepare(signedIPA: signed)
+                        if signingMotion?.id == motionID { signingMotion?.outcome = .handingOff }
                         openURL(link) { accepted in
+                            if signingMotion?.id == motionID {
+                                signingMotion?.outcome = accepted ? .confirmIOS : .stopped
+                            }
                             status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
                         }
                     } catch {
@@ -1694,6 +1720,137 @@ struct LocalSigningPage: View {
                 }
             }
         }
+    }
+}
+
+// Actual operation milestones only; openURL acceptance is not verified installation.
+struct IPAWatchSigningMotion {
+    enum Stage: Int, CaseIterable, Equatable { case input, signing, install }
+    enum Outcome: Equatable { case running, handingOff, confirmIOS, verified, exported, stopped }
+    enum NodeState: Equatable {
+        case waiting, active, complete, needsConfirmation, stopped, skipped
+        var key: LocalizedStringKey {
+            switch self {
+            case .waiting: return "sign-motion-waiting"
+            case .active: return "sign-motion-active"
+            case .complete: return "sign-motion-complete"
+            case .needsConfirmation: return "sign-motion-confirm"
+            case .stopped: return "sign-motion-stopped"
+            case .skipped: return "sign-motion-skipped"
+            }
+        }
+        var color: Color {
+            switch self {
+            case .waiting, .skipped: return .secondary
+            case .active: return .accentColor
+            case .complete: return .green
+            case .needsConfirmation: return .orange
+            case .stopped: return .red
+            }
+        }
+    }
+    let id: UUID
+    let localInput: Bool
+    let exportOnly: Bool
+    var stage: Stage
+    var outcome: Outcome
+    func node(_ candidate: Stage) -> NodeState {
+        if candidate == .install && exportOnly { return .skipped }
+        if outcome == .verified { return .complete }
+        if outcome == .exported && candidate != .install { return .complete }
+        if candidate.rawValue < stage.rawValue { return .complete }
+        if candidate.rawValue > stage.rawValue { return .waiting }
+        switch outcome {
+        case .running, .handingOff: return .active
+        case .confirmIOS: return .needsConfirmation
+        case .stopped: return .stopped
+        case .exported, .verified: return .complete
+        }
+    }
+}
+private struct IPAWatchSigningMotionRail: View {
+    typealias Motion = IPAWatchSigningMotion
+    let motion: Motion?
+    let localInput: Bool
+    let hasPackage: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var direction
+    private func state(_ stage: Motion.Stage) -> Motion.NodeState {
+        if let motion { return motion.node(stage) }
+        if stage == .input && localInput && hasPackage { return .complete }
+        return .waiting
+    }
+    private func label(_ stage: Motion.Stage) -> LocalizedStringKey {
+        switch stage {
+        case .input: return localInput ? "sign-motion-input" : "sign-motion-download"
+        case .signing: return "sign-motion-sign"
+        case .install: return "sign-motion-install"
+        }
+    }
+    private func symbol(_ stage: Motion.Stage) -> String {
+        switch stage {
+        case .input: return localInput ? "doc.zipper" : "arrow.down.to.line"
+        case .signing: return "signature"
+        case .install: return "iphone"
+        }
+    }
+    private func node(_ stage: Motion.Stage) -> some View {
+        let value = state(stage)
+        let imageName = value == .complete ? "checkmark" : value == .stopped ? "exclamationmark" :
+            value == .needsConfirmation ? "clock" : symbol(stage)
+        return VStack(spacing: 4) {
+            Image(systemName: imageName)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundStyle(value.color)
+                .frame(width: 44, height: 44)
+                .background(Color(uiColor: .secondarySystemBackground), in: Circle())
+                .overlay { Circle().strokeBorder(value.color.opacity(value == .waiting ? 0.25 : 0.65), lineWidth: 1.5) }
+                .accessibilityHidden(true)
+            Text(label(stage)).font(.caption.weight(.semibold))
+                .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+            Text(value.key).font(.caption2).foregroundStyle(value.color)
+                .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
+    }
+    private var showToken: Bool {
+        guard let motion else { return false }
+        return motion.outcome == .running || motion.outcome == .handingOff || motion.outcome == .confirmIOS
+    }
+    var body: some View {
+        VStack(spacing: 3) {
+            GeometryReader { geo in
+                let width = geo.size.width
+                let offset = CGFloat(motion?.stage.rawValue ?? 0)
+                let center = width * (offset + 0.5) / 3
+                Image(systemName: "doc.zipper")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 28, height: 28)
+                    .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 8))
+                    .position(x: direction == .rightToLeft ? width - center : center, y: 14)
+                    .opacity(showToken ? 1 : 0)
+            }
+            .frame(height: 28)
+            .accessibilityHidden(true)
+            HStack(alignment: .top, spacing: 0) {
+                ForEach(Motion.Stage.allCases, id: \.rawValue) { stage in node(stage) }
+            }
+            .background(alignment: .top) {
+                GeometryReader { geo in
+                    let span = geo.size.width * 2 / 3
+                    let fraction = CGFloat(motion?.stage.rawValue ?? 0) / 2
+                    Capsule().fill(Color.secondary.opacity(0.2))
+                        .overlay(alignment: .leading) { Capsule().fill(Color.accentColor.opacity(0.8)).frame(width: span * fraction) }
+                        .frame(width: span, height: 3)
+                        .position(x: geo.size.width / 2, y: 22)
+                }
+                .accessibilityHidden(true)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: motion?.stage)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: motion?.outcome)
     }
 }
 // Present the system picker as its own UIKit controller instead of embedding

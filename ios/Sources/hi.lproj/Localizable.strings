@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "हस्ताक्षर हो गए। दोबारा कोशिश के बाद भी स्थानीय इंस्टॉलेशन होस्टनाम नहीं मिला (DNS-03)।";
 
 "local-sign-files-location" = "फ़ाइलें → मेरे iPhone पर → IPA Watch → Signed या Output में सहेजा गया।";
+
+"sign-motion-input" = "फ़ाइल";
+"sign-motion-download" = "डाउनलोड";
+"sign-motion-sign" = "साइन";
+"sign-motion-install" = "इंस्टॉल";
+"sign-motion-waiting" = "प्रतीक्षा";
+"sign-motion-active" = "जारी";
+"sign-motion-complete" = "पूर्ण";
+"sign-motion-confirm" = "iOS में पुष्टि";
+"sign-motion-stopped" = "रुका";
+"sign-motion-skipped" = "छोड़ा गया";

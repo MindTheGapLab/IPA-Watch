@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "Firmado. No se pudo resolver el nombre de instalación local tras reintentar (DNS-03).";
 
 "local-sign-files-location" = "Guardado en Archivos → En mi iPhone → IPA Watch → Signed u Output.";
+
+"sign-motion-input" = "Archivo";
+"sign-motion-download" = "Descarga";
+"sign-motion-sign" = "Firmar";
+"sign-motion-install" = "Instalar";
+"sign-motion-waiting" = "En espera";
+"sign-motion-active" = "En curso";
+"sign-motion-complete" = "Listo";
+"sign-motion-confirm" = "Confirma en iOS";
+"sign-motion-stopped" = "Detenido";
+"sign-motion-skipped" = "Omitido";

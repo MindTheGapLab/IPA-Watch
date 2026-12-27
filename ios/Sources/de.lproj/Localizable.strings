@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "Signiert. Der lokale Installationshostname konnte auch nach Wiederholung nicht aufgelöst werden (DNS-03).";
 
 "local-sign-files-location" = "Gespeichert in Dateien → Auf meinem iPhone → IPA Watch → Signed oder Output.";
+
+"sign-motion-input" = "Datei";
+"sign-motion-download" = "Download";
+"sign-motion-sign" = "Signieren";
+"sign-motion-install" = "Installieren";
+"sign-motion-waiting" = "Wartet";
+"sign-motion-active" = "Läuft";
+"sign-motion-complete" = "Fertig";
+"sign-motion-confirm" = "In iOS bestätigen";
+"sign-motion-stopped" = "Gestoppt";
+"sign-motion-skipped" = "Übersprungen";

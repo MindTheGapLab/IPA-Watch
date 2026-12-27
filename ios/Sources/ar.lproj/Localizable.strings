@@ -770,3 +770,14 @@
 "local-install-diag-dns-unavailable" = "تم التوقيع. تعذر العثور على عنوان التثبيت المحلي بعد إعادة المحاولة (DNS-03).";
 
 "local-sign-files-location" = "تم الحفظ في الملفات ← على الـ iPhone ← IPA Watch ← Signed أو Output.";
+
+"sign-motion-input" = "الملف";
+"sign-motion-download" = "تنزيل";
+"sign-motion-sign" = "توقيع";
+"sign-motion-install" = "تثبيت";
+"sign-motion-waiting" = "انتظار";
+"sign-motion-active" = "قيد التنفيذ";
+"sign-motion-complete" = "اكتمل";
+"sign-motion-confirm" = "أكّد في iOS";
+"sign-motion-stopped" = "توقف";
+"sign-motion-skipped" = "تم التخطي";

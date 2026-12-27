@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "서명되었습니다. 재시도 후에도 로컬 설치 호스트 이름을 확인할 수 없습니다 (DNS-03).";
 
 "local-sign-files-location" = "파일 → 나의 iPhone → IPA Watch → Signed 또는 Output에 저장했습니다.";
+
+"sign-motion-input" = "파일";
+"sign-motion-download" = "다운로드";
+"sign-motion-sign" = "서명";
+"sign-motion-install" = "설치";
+"sign-motion-waiting" = "대기";
+"sign-motion-active" = "진행 중";
+"sign-motion-complete" = "완료";
+"sign-motion-confirm" = "iOS에서 확인";
+"sign-motion-stopped" = "중지";
+"sign-motion-skipped" = "건너뜀";

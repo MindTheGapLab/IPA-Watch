@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "دستخط ہوگئے۔ دوبارہ کوشش کے بعد بھی مقامی انسٹالیشن کا میزبان نام نہیں ملا (DNS-03)۔";
 
 "local-sign-files-location" = "فائلز → میرے iPhone پر → IPA Watch → Signed یا Output میں محفوظ کیا گیا۔";
+
+"sign-motion-input" = "فائل";
+"sign-motion-download" = "ڈاؤن لوڈ";
+"sign-motion-sign" = "دستخط";
+"sign-motion-install" = "انسٹال";
+"sign-motion-waiting" = "انتظار";
+"sign-motion-active" = "جاری";
+"sign-motion-complete" = "مکمل";
+"sign-motion-confirm" = "iOS میں تصدیق";
+"sign-motion-stopped" = "رک گیا";
+"sign-motion-skipped" = "چھوڑ دیا";

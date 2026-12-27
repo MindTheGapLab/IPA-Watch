@@ -767,3 +767,14 @@
 "local-install-diag-dns-unavailable" = "Signed. The local installation hostname could not be resolved after retrying (DNS-03).";
 
 "local-sign-files-location" = "Saved in Files → On My iPhone → IPA Watch → Signed or Output.";
+
+"sign-motion-input" = "Input";
+"sign-motion-download" = "Download";
+"sign-motion-sign" = "Sign";
+"sign-motion-install" = "Install";
+"sign-motion-waiting" = "Waiting";
+"sign-motion-active" = "Running";
+"sign-motion-complete" = "Complete";
+"sign-motion-confirm" = "Confirm in iOS";
+"sign-motion-stopped" = "Stopped";
+"sign-motion-skipped" = "Skipped";

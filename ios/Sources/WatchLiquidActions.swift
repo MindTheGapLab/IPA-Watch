@@ -73,9 +73,61 @@ struct WatchLiquidThemeChooser: View {
             if expanded {
                 panel
                     .transition(reduceMotion ? .identity : .opacity.combined(with: .offset(y: -5)))
+            } else if !dynamicTypeSize.isAccessibilitySize {
+                gallery
+                    .transition(reduceMotion ? .identity : .opacity)
             }
         }
         .buttonStyle(.plain)
+    }
+
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    // Uses the real existing theme choices; the selected live background is the preview.
+    private var gallery: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(themes) { choice in
+                        Button { choice.action() } label: {
+                            VStack(spacing: 7) {
+                                Image(systemName: choice.icon)
+                                    .font(.title2.weight(.semibold))
+                                    .accessibilityHidden(true)
+                                choice.title
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(2)
+                                    .multilineTextAlignment(.center)
+                            }
+                            .foregroundStyle(.primary)
+                            .padding(7)
+                            .frame(width: 102, height: 78)
+                            .background(Color.primary.opacity(choice.selected ? 0.13 : 0.045), in: RoundedRectangle(cornerRadius: 14))
+                            .overlay {
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(Color.primary.opacity(choice.selected ? 0.55 : 0.18), lineWidth: choice.selected ? 1.5 : 0.75)
+                            }
+                            .scaleEffect(choice.selected || reduceMotion ? 1 : 0.96)
+                            .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: choice.selected)
+                            .contentShape(Rectangle())
+                        }
+                        .accessibilityLabel(choice.title)
+                        .accessibilityAddTraits(choice.selected ? .isSelected : [])
+                        .accessibilityIdentifier("ipa-watch-theme-gallery-" + choice.id)
+                        .id(choice.id)
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 2)
+            }
+            .onAppear { proxy.scrollTo(selectedTheme.id, anchor: .center) }
+            .onChange(of: selectedTheme.id) { value in
+                withAnimation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86)) {
+                    proxy.scrollTo(value, anchor: .center)
+                }
+            }
+            .accessibilityIdentifier("ipa-watch-theme-gallery")
+        }
     }
 
     private var trigger: some View {

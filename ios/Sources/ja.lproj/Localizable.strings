@@ -475,3 +475,14 @@
 "local-install-diag-dns-unavailable" = "署名済み。再試行してもローカルインストールのホスト名を解決できませんでした (DNS-03)。";
 
 "local-sign-files-location" = "ファイル → このiPhone内 → IPA Watch → Signed または Output に保存しました。";
+
+"sign-motion-input" = "ファイル";
+"sign-motion-download" = "ダウンロード";
+"sign-motion-sign" = "署名";
+"sign-motion-install" = "インストール";
+"sign-motion-waiting" = "待機中";
+"sign-motion-active" = "実行中";
+"sign-motion-complete" = "完了";
+"sign-motion-confirm" = "iOSで確認";
+"sign-motion-stopped" = "停止";
+"sign-motion-skipped" = "スキップ";
