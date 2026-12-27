@@ -893,3 +893,32 @@ extension CoreTests {
         XCTAssertEqual(store.updateCount, 0)
     }
 }
+
+extension CoreTests {
+    func testInventoryScanSelectionDistinguishesTrackedAndFiltersVisibleApps() throws {
+        let apps = [
+            TrackedApp(repo: "", installed: "1.0", latest: nil, provider: .ipa,
+                       name: "Old Name", bundleId: " Org.Example.FIRST "),
+            TrackedApp(repo: "", installed: "", latest: nil, provider: .source,
+                       name: "Other", bundleId: "org.example.catalog")
+        ]
+        let records = try InstalledAppRecord.read(Data(#"{"installedApps":[{"bundleIdentifier":"org.example.first","name":"Renamed App"},{"bundleIdentifier":"org.example.second","name":"Old Name"},{"bundleIdentifier":"org.example.catalog","name":"Catalog App"},{"bundleIdentifier":"org.example.third","name":"Third App"}]}"#.utf8))
+        let tracked = InventoryScanSelection.trackedBundleIDs(apps)
+        XCTAssertEqual(tracked, ["org.example.first"])
+        XCTAssertTrue(InventoryScanSelection.isTracked(records[0], in: tracked))
+        XCTAssertFalse(InventoryScanSelection.isTracked(records[1], in: tracked))
+        XCTAssertFalse(InventoryScanSelection.isTracked(records[2], in: tracked))
+        XCTAssertEqual(InventoryScanSelection.visibleEntries(records, tracked: tracked, query: "", untrackedOnly: false).map(\.bundleId),
+                       ["org.example.second", "org.example.catalog", "org.example.third", "org.example.first"])
+        let filtered = InventoryScanSelection.visibleEntries(records, tracked: tracked, query: " app ", untrackedOnly: true)
+        XCTAssertEqual(filtered.map(\.bundleId), ["org.example.catalog", "org.example.third"])
+        XCTAssertEqual(InventoryScanSelection.visibleEntries(records, tracked: tracked, query: "RENAMED", untrackedOnly: false).map(\.bundleId),
+                       ["org.example.first"])
+        let visible = InventoryScanSelection.selectableIDs(filtered, tracked: tracked)
+        let previous: Set<String> = ["org.example.second"]
+        let selected = InventoryScanSelection.toggleVisible(previous, visibleIDs: visible)
+        XCTAssertEqual(selected, ["org.example.second", "org.example.catalog", "org.example.third"])
+        XCTAssertEqual(InventoryScanSelection.toggleVisible(selected, visibleIDs: visible), previous)
+        XCTAssertFalse(InventoryScanSelection.selectableIDs(records, tracked: tracked).contains("org.example.first"))
+    }
+}

@@ -677,3 +677,8 @@
 "local-sign-ui-info-on-sign" = "Package is checked during signing.";
 "local-sign-ui-no-package" = "Import an IPA first.";
 "theme-neon-orbit" = "Neon Orbit";
+
+"inventory-show-all" = "All";
+"inventory-not-tracked" = "Not tracked";
+"inventory-already-tracked" = "Already tracked";
+"inventory-clear-search" = "Clear search";

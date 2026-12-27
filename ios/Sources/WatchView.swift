@@ -307,6 +307,8 @@ struct WatchView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var search = ""
     @State private var selectedInventoryApps = Set<String>()
+    @State private var inventorySearch = ""
+    @State private var inventoryUntrackedOnly = false
     @State private var shortcutInventory = false
     @State private var shortcutOpenFailed = false
     #if IPA_WATCH_DIRECT_SCAN
@@ -4681,8 +4683,14 @@ struct WatchView: View {
     }
 
     private var installedAppsPreview: some View {
-        let scannedIDs = Set((store.inventoryPreview ?? []).map(\.bundleId))
+        let records = store.inventoryPreview ?? []
+        let trackedIDs = InventoryScanSelection.trackedBundleIDs(store.apps)
+        let visibleEntries = InventoryScanSelection.visibleEntries(records, tracked: trackedIDs,
+            query: inventorySearch, untrackedOnly: inventoryUntrackedOnly)
+        let scannedIDs = InventoryScanSelection.selectableIDs(visibleEntries, tracked: trackedIDs)
         let allSelected = scannedIDs.isSubset(of: selectedInventoryApps)
+        let selectedIDs = selectedInventoryApps.intersection(
+            InventoryScanSelection.selectableIDs(records, tracked: trackedIDs))
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("scan-installed")
@@ -4705,6 +4713,34 @@ struct WatchView: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
             .background(Color(red: 0.025, green: 0.085, blue: 0.065))
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    TextField("search-apps", text: $inventorySearch)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("ipa-watch-inventory-search")
+                    if !inventorySearch.isEmpty {
+                        Button { inventorySearch = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .accessibilityLabel(Text("inventory-clear-search"))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("ipa-watch-inventory-clear-search")
+                    }
+                }
+                .padding(10)
+                .background(.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12))
+                Picker("scan-installed", selection: $inventoryUntrackedOnly) {
+                    Text("inventory-show-all").tag(false)
+                    Text("inventory-not-tracked").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("ipa-watch-inventory-filter")
+            }
+            .padding(.horizontal, 16)
+            .padding(.bottom, 10)
+            .background(Color(red: 0.025, green: 0.085, blue: 0.065))
             List {
                 Group {
                     Text("inventory-auto-source-help").font(.caption).foregroundStyle(.secondary)
@@ -4717,11 +4753,19 @@ struct WatchView: View {
                     if shortcutOpenFailed { Text("scan-shortcut-open-failed").foregroundStyle(.secondary) }
                     if !scannedIDs.isEmpty {
                         Button(allSelected ? "inventory-deselect-all" : "inventory-select-all") {
-                            selectedInventoryApps = allSelected ? [] : scannedIDs
-                        }.buttonStyle(.borderless)
+                            selectedInventoryApps = InventoryScanSelection.toggleVisible(selectedIDs, visibleIDs: scannedIDs)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("ipa-watch-inventory-select-all")
                     }
-                    ForEach(store.inventoryPreview ?? [], id: \.bundleId) { entry in
+                    if visibleEntries.isEmpty && !records.isEmpty {
+                        Text("catalog-search-empty").foregroundStyle(.secondary)
+                            .accessibilityIdentifier("ipa-watch-inventory-empty")
+                    }
+                    ForEach(visibleEntries, id: \.bundleId) { entry in
+                        let tracked = InventoryScanSelection.isTracked(entry, in: trackedIDs)
                         Button {
+                            guard !tracked else { return }
                             if !selectedInventoryApps.insert(entry.bundleId).inserted { selectedInventoryApps.remove(entry.bundleId) }
                         } label: {
                             HStack(spacing: 12) {
@@ -4740,14 +4784,24 @@ struct WatchView: View {
                                 }
                                 .shadow(color: .black, radius: 3)
                                 Spacer()
-                                Image(systemName: selectedInventoryApps.contains(entry.bundleId) ? "checkmark.circle.fill" : "circle")
-                                    .accessibilityHidden(true)
+                                if tracked {
+                                    Label("inventory-already-tracked", systemImage: "checkmark.circle.fill")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(Color(red: 0.54, green: 0.94, blue: 0.72))
+                                        .accessibilityIdentifier("ipa-watch-inventory-tracked-badge-" + entry.bundleId)
+                                        .multilineTextAlignment(.trailing)
+                                } else {
+                                    Image(systemName: selectedIDs.contains(entry.bundleId) ? "checkmark.circle.fill" : "circle")
+                                        .accessibilityHidden(true)
+                                }
                             }
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.borderless)
                         .accessibilityIdentifier("ipa-watch-inventory-entry-\(entry.bundleId)")
-                        .accessibilityAddTraits(selectedInventoryApps.contains(entry.bundleId) ? .isSelected : [])
+                        .accessibilityValue(tracked ? Text("inventory-already-tracked") : Text(""))
+                        .accessibilityAddTraits(selectedIDs.contains(entry.bundleId) ? .isSelected : [])
+                        .disabled(tracked)
                     }
                 }
                 .listRowBackground(Color(red: 0.018, green: 0.052, blue: 0.039).opacity(reduceTransparency ? 1 : 0.42))
@@ -4757,15 +4811,23 @@ struct WatchView: View {
             .scrollContentBackground(.hidden)
             .accessibilityIdentifier("ipa-watch-inventory-results")
             HStack {
-                Button("cancel-source") { store.dismissInventoryPreview() }
-                    .accessibilityIdentifier("ipa-watch-inventory-cancel")
+                Button("cancel-source") {
+                    inventorySearch = ""
+                    inventoryUntrackedOnly = false
+                    selectedInventoryApps.removeAll()
+                    store.dismissInventoryPreview()
+                }
+                .accessibilityIdentifier("ipa-watch-inventory-cancel")
                 Spacer()
                 Button("track-selected-inventory") {
-                    store.importSelectedInventory(selectedInventoryApps)
+                    store.importSelectedInventory(selectedIDs)
+                    inventorySearch = ""
+                    inventoryUntrackedOnly = false
+                    selectedInventoryApps.removeAll()
                     appList = .installed
                     page = .apps
                 }
-                .disabled(selectedInventoryApps.isEmpty)
+                .disabled(selectedIDs.isEmpty)
                 .accessibilityIdentifier("ipa-watch-inventory-confirm")
             }
             .padding()

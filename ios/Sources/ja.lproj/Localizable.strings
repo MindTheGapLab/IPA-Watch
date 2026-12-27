@@ -413,3 +413,8 @@
 "app-detail-manage" = "アプリを管理";
 "remove-from-my-apps" = "マイアプリから削除";
 "theme-neon-orbit" = "ネオンオービット";
+
+"inventory-show-all" = "すべて";
+"inventory-not-tracked" = "未追跡";
+"inventory-already-tracked" = "追跡済み";
+"inventory-clear-search" = "検索をクリア";

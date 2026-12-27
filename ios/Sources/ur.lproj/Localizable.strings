@@ -413,3 +413,8 @@
 "app-detail-manage" = "ایپ کا انتظام";
 "remove-from-my-apps" = "میری ایپس سے ہٹائیں";
 "theme-neon-orbit" = "نیون مدار";
+
+"inventory-show-all" = "تمام";
+"inventory-not-tracked" = "ٹریک نہیں";
+"inventory-already-tracked" = "پہلے سے ٹریک شدہ";
+"inventory-clear-search" = "تلاش صاف کریں";

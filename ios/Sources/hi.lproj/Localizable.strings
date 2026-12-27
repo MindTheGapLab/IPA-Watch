@@ -413,3 +413,8 @@
 "app-detail-manage" = "ऐप प्रबंधित करें";
 "remove-from-my-apps" = "मेरे ऐप्स से हटाएँ";
 "theme-neon-orbit" = "नीऑन ऑर्बिट";
+
+"inventory-show-all" = "सभी";
+"inventory-not-tracked" = "ट्रैक नहीं किए गए";
+"inventory-already-tracked" = "पहले से ट्रैक किया गया";
+"inventory-clear-search" = "खोज साफ़ करें";

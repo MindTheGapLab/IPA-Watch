@@ -1,6 +1,30 @@
 import XCTest
 
 final class InventoryPreviewUITests: XCTestCase {
+    func testScanSearchFindsNamedApp() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-scan-preview", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        app.descendants(matching: .any)["ipa-watch-add-tab"].firstMatch.tap()
+        let scan = app.buttons["ipa-watch-scan-installed-apps"]
+        let add = app.scrollViews.firstMatch
+        for _ in 0..<7 {
+            if scan.isHittable { break }
+            add.swipeUp()
+        }
+        XCTAssertTrue(scan.isHittable)
+        scan.tap()
+        XCTAssertTrue(app.staticTexts["ipa-watch-inventory-preview-title"].waitForExistence(timeout: 15))
+        let search = app.textFields["ipa-watch-inventory-search"]
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        search.tap()
+        search.typeText("Scan Fixture 24")
+        let matching = app.buttons["ipa-watch-inventory-entry-org.ipawatch.scan-fixture24"]
+        XCTAssertTrue(matching.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["ipa-watch-inventory-entry-org.ipawatch.scan-fixture0"].exists)
+    }
+
     func testScanResultsKeepHeaderAboveRowsAndSelectionWorking() {
         let app = XCUIApplication()
         app.launchArguments = ["--test-scan-preview", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]

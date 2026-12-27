@@ -680,3 +680,8 @@
 "local-sign-ui-info-on-sign" = "يتم فحص الملف أثناء التوقيع.";
 "local-sign-ui-no-package" = "استورد ملف IPA أولاً.";
 "theme-neon-orbit" = "مدار النيون";
+
+"inventory-show-all" = "الكل";
+"inventory-not-tracked" = "غير متابَعة";
+"inventory-already-tracked" = "متابَع بالفعل";
+"inventory-clear-search" = "مسح البحث";

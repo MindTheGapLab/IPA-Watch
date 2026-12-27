@@ -1378,7 +1378,10 @@ final class WatchStore: ObservableObject {
 
     func importSelectedInventory(_ ids: Set<String>) {
         guard let inventoryPreview else { return }
-        let selected = inventoryPreview.filter { ids.contains($0.bundleId) }
+        let trackedIDs = InventoryScanSelection.trackedBundleIDs(apps)
+        let selected = inventoryPreview.filter {
+            ids.contains($0.bundleId) && !InventoryScanSelection.isTracked($0, in: trackedIDs)
+        }
         guard !selected.isEmpty else { return }
         self.inventoryPreview = nil
         finishImport(mergeInventory(selected, discoverSources: true), alerting: true)

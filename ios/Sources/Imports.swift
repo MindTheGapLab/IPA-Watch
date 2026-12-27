@@ -291,6 +291,42 @@ struct InstalledAppRecord: Decodable {
     }
 }
 
+enum InventoryScanSelection {
+    static func normalizedID(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    static func trackedBundleIDs(_ apps: [TrackedApp]) -> Set<String> {
+        Set(apps.filter(\.inMyApps).compactMap { app in
+            guard let bundle = app.bundleId else { return nil }
+            let normalized = normalizedID(bundle)
+            return normalized.isEmpty ? nil : normalized
+        })
+    }
+
+    static func isTracked(_ entry: InstalledAppRecord, in ids: Set<String>) -> Bool {
+        ids.contains(normalizedID(entry.bundleId))
+    }
+
+    static func visibleEntries(_ records: [InstalledAppRecord], tracked: Set<String>, query: String,
+                               untrackedOnly: Bool) -> [InstalledAppRecord] {
+        let search = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let matching = records.filter { entry in
+            search.isEmpty || (entry.name ?? entry.bundleId).localizedStandardContains(search)
+        }
+        let untracked = matching.filter { !isTracked($0, in: tracked) }
+        return untrackedOnly ? untracked : untracked + matching.filter { isTracked($0, in: tracked) }
+    }
+
+    static func selectableIDs(_ records: [InstalledAppRecord], tracked: Set<String>) -> Set<String> {
+        Set(records.filter { !isTracked($0, in: tracked) }.map(\.bundleId))
+    }
+
+    static func toggleVisible(_ selected: Set<String>, visibleIDs: Set<String>) -> Set<String> {
+        visibleIDs.isSubset(of: selected) ? selected.subtracting(visibleIDs) : selected.union(visibleIDs)
+    }
+}
+
 private func ryukGramTweak(_ text: String?) -> String? {
     guard let text,
           let range = text.range(of: #"\bRyukGram\s+v\d+(?:\.\d+)+\b"#, options: [.regularExpression, .caseInsensitive]),

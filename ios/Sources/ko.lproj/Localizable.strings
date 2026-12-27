@@ -413,3 +413,8 @@
 "app-detail-manage" = "앱 관리";
 "remove-from-my-apps" = "내 앱에서 제거";
 "theme-neon-orbit" = "네온 오비트";
+
+"inventory-show-all" = "모두";
+"inventory-not-tracked" = "추적 안 함";
+"inventory-already-tracked" = "이미 추적 중";
+"inventory-clear-search" = "검색 지우기";

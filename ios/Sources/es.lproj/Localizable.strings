@@ -413,3 +413,8 @@
 "app-detail-manage" = "Gestionar app";
 "remove-from-my-apps" = "Quitar de Mis apps";
 "theme-neon-orbit" = "Órbita neón";
+
+"inventory-show-all" = "Todas";
+"inventory-not-tracked" = "Sin seguimiento";
+"inventory-already-tracked" = "Ya en seguimiento";
+"inventory-clear-search" = "Borrar búsqueda";
