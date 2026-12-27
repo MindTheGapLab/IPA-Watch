@@ -529,35 +529,128 @@ struct LocalSigningPage: View {
 
     private var signingForm: some View {
         Form {
-            packageSection
             identitySection
-            setupSections
+            packageSection
+            appInfoSection
             actionSection
+            setupSections
         }
+
+    }
+
+    private func signingIcon(_ symbol: String, size: CGFloat = 48) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.44, weight: .semibold))
+            .foregroundStyle(Color.accentColor)
+            .frame(width: size, height: size)
+            .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityHidden(true)
+    }
+
+    private var identitySummary: some View {
+        HStack(alignment: .center, spacing: 14) {
+            signingIcon("lock.shield", size: 56)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("local-sign-identity-section")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ipa-watch-local-sign-identity-card")
+                if useSaved, let savedName {
+                    Text("local-sign-saved-identity").font(.headline)
+                    Text(verbatim: savedName).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                } else if hasSigningIdentity {
+                    Text("local-sign-ui-files-selected").font(.headline)
+                    if let name = chosenNames[.certificate] {
+                        Text(verbatim: name).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    }
+                } else {
+                    Text("local-sign-ui-no-identity").font(.headline)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 6)
     }
 
     @ViewBuilder private var packageSection: some View {
-        Section("local-sign-package-section") {
+        Section {
             if let source {
-                LabeledContent {
-                    Text(verbatim: source.asset.name)
-                } label: {
+                VStack(spacing: 9) {
+                    signingIcon("doc.zipper", size: 60)
                     Text("local-sign-file-from-source")
+                        .font(.headline)
+                    Text(verbatim: source.asset.name)
+                        .font(.subheadline).foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
                 }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 16)
             } else {
-                importer(.ipa)
+                Button {
+                    fileMessage = nil
+                    pickingInput = .ipa
+                } label: {
+                    VStack(spacing: 9) {
+                        signingIcon("square.and.arrow.down", size: 60)
+                        Text("local-sign-ui-import-ipa")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(Color.primary)
+                        if let name = chosenNames[.ipa] {
+                            Text(verbatim: name).font(.subheadline)
+                                .foregroundStyle(.secondary).lineLimit(3)
+                        } else {
+                            Text("local-sign-input-ipa").font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 8)
+                    .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+                    .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.accentColor.opacity(0.32), style: StrokeStyle(lineWidth: 1, dash: [5, 4])) }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("ipa-watch-local-sign-ipa")
             }
+        } header: {
+            Text("local-sign-package-section")
         }
         .listRowBackground(rowBackdrop)
         .disabled(inProgress)
     }
 
+    private var appInfoSection: some View {
+        Section {
+            HStack(alignment: .top, spacing: 12) {
+                signingIcon("info.circle")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("local-sign-ui-app-info").font(.headline)
+                        .accessibilityIdentifier("ipa-watch-local-sign-app-info")
+                    if let source {
+                        Text("local-sign-ui-source-bundle").font(.caption).foregroundStyle(.secondary)
+                        Text(verbatim: source.bundleID).font(.subheadline.monospaced())
+                            .textSelection(.enabled)
+                    } else if let name = chosenNames[.ipa] {
+                        Text(verbatim: name).font(.subheadline).lineLimit(2)
+                        Text("local-sign-ui-info-on-sign").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Text("local-sign-ui-no-package").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.vertical, 6)
+        }
+        .listRowBackground(rowBackdrop)
+    }
+
     @ViewBuilder private var identitySection: some View {
         Section {
-            if let savedName {
-                LabeledContent("local-sign-saved-identity") {
-                    Text(verbatim: savedName).lineLimit(1)
-                }
+            identitySummary
+            if savedName != nil {
                 Toggle("local-sign-use-saved", isOn: $useSaved)
                     .accessibilityIdentifier("ipa-watch-local-sign-use-saved")
                 if source == nil {
@@ -582,9 +675,6 @@ struct LocalSigningPage: View {
                 Text(fileMessage).font(.footnote).foregroundStyle(.red)
                     .accessibilityIdentifier("ipa-watch-local-sign-file-message")
             }
-            Toggle("local-sign-authorization", isOn: $hasPermission)
-        } header: {
-            Text("local-sign-identity-section")
         } footer: {
             Text("local-sign-keychain-privacy")
         }
@@ -619,14 +709,22 @@ struct LocalSigningPage: View {
 
     @ViewBuilder private var actionSection: some View {
         Section {
+            Toggle("local-sign-authorization", isOn: $hasPermission)
+                .disabled(inProgress)
 #if IPA_WATCH_ONDEVICE_INSTALL
-            Button("local-sign-install") {
+            Button {
                 guard LoopbackInstallCoordinator.hasChain else {
                     status = "local-install-setup-needed"
                     return
                 }
                 start()
+            } label: {
+                Label("local-sign-install", systemImage: "signature")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity, minHeight: 30)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
             .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
             .accessibilityIdentifier("ipa-watch-local-sign-run")
 #elseif IPA_WATCH_PRIVATE_INSTALL_TRIAL

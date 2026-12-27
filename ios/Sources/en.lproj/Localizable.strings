@@ -668,3 +668,11 @@
 "local-install-diag-connect" = "Signed. The local HTTPS connection failed or timed out (HTTPS-02).";
 "local-install-diag-chain" = "Signed. A required local installation file is missing or invalid (TLS-03).";
 "local-install-diag-other" = "Signed. Local installation preparation failed (LOCAL-01).";
+
+"local-sign-ui-files-selected" = "Signing files selected";
+"local-sign-ui-no-identity" = "No signing identity selected";
+"local-sign-ui-import-ipa" = "Import IPA";
+"local-sign-ui-app-info" = "App info";
+"local-sign-ui-source-bundle" = "Bundle ID from source";
+"local-sign-ui-info-on-sign" = "Package is checked during signing.";
+"local-sign-ui-no-package" = "Import an IPA first.";

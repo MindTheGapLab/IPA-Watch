@@ -377,6 +377,32 @@ final class IPAWatchUITests: XCTestCase {
     }
 
 #if IPA_WATCH_LOCAL_SIGNING
+    func testSigningDashboardPresentsIdentityImportAndAppInfo() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ipa-watch-language", "en", "-ipa-watch-periodic", "NO", "-ipa-watch-theme", "lighthouse"]
+        app.launch()
+        let settings = app.descendants(matching: .any)["ipa-watch-settings-tab"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let signing = app.buttons["ipa-watch-local-sign-settings"]
+        reveal(signing, in: app)
+        signing.tap()
+        let identity = app.descendants(matching: .any)["ipa-watch-local-sign-identity-card"].firstMatch
+        XCTAssertTrue(identity.waitForExistence(timeout: 8))
+        let importIPA = app.buttons["ipa-watch-local-sign-ipa"]
+        reveal(importIPA, in: app)
+        XCTAssertTrue(importIPA.isEnabled)
+        let info = app.descendants(matching: .any)["ipa-watch-local-sign-app-info"].firstMatch
+        reveal(info, in: app)
+        let run = app.buttons["ipa-watch-local-sign-run"]
+        reveal(run, in: app)
+        XCTAssertFalse(run.isEnabled)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Signing-dashboard"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+    }
+
     func testLocalSigningPageStartsWithoutCredentialsAndExportDisabled() {
         let app = XCUIApplication()
         app.launchArguments = ["-ipa-watch-language", "en", "-ipa-watch-periodic", "NO"]

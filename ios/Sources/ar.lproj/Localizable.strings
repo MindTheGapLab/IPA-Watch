@@ -671,3 +671,11 @@
 "local-install-diag-connect" = "تم التوقيع. تعذر الاتصال بخادم HTTPS المحلي أو انتهت المهلة (HTTPS-02).";
 "local-install-diag-chain" = "تم التوقيع. ملف الإعداد المحلي المطلوب غير موجود أو غير صالح (TLS-03).";
 "local-install-diag-other" = "تم التوقيع. تعذر تجهيز التثبيت المحلي (LOCAL-01).";
+
+"local-sign-ui-files-selected" = "تم اختيار ملفات التوقيع";
+"local-sign-ui-no-identity" = "لم يتم اختيار شهادة توقيع";
+"local-sign-ui-import-ipa" = "استيراد IPA";
+"local-sign-ui-app-info" = "معلومات التطبيق";
+"local-sign-ui-source-bundle" = "معرّف التطبيق من المصدر";
+"local-sign-ui-info-on-sign" = "يتم فحص الملف أثناء التوقيع.";
+"local-sign-ui-no-package" = "استورد ملف IPA أولاً.";
