@@ -1,0 +1,100 @@
+#if IPA_WATCH_WIDGET_SIGNING
+import Foundation
+import Zsign
+
+enum WidgetSigningError: Error {
+    case layout
+    case primaryProfileMismatch(String, WidgetSigningPlan.ProfileMismatch)
+    case missingWidgetProfile(String)
+    case invalidProfile
+    case invalidIdentity
+    case permissions(String)
+    case signing
+    case verification
+}
+
+enum WidgetSigningOperation {
+    private static func plist(_ data: Data) throws -> [String: Any] {
+        guard let value = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
+            throw WidgetSigningError.layout
+        }
+        return value
+    }
+
+    private static func boundedData(_ file: URL, limit: Int) throws -> Data {
+        let v = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard v.isRegularFile == true, v.isSymbolicLink != true,
+              let size = v.fileSize, size > 0, size <= limit else { throw WidgetSigningError.layout }
+        return try Data(contentsOf: file)
+    }
+
+    private static func loadProfile(_ path: URL) throws -> WidgetSigningPlan.Profile {
+        _ = try boundedData(path, limit: 4 * 1024 * 1024)
+        guard let verified = Zsign.verifiedMobileProvision(path.path) else { throw WidgetSigningError.invalidProfile }
+        return try .init(path: path.path, plist: plist(verified))
+    }
+
+    private static func readTarget(_ root: URL, path: String) throws -> (WidgetSigningPlan.Target, URL) {
+        let folder = path == "/" ? root : root.appendingPathComponent(path, isDirectory: true)
+        let info = try plist(boundedData(folder.appendingPathComponent("Info.plist"), limit: 524_288))
+        guard let id = info["CFBundleIdentifier"] as? String, WidgetSigningPlan.validBundleIdentifier(id),
+              let name = info["CFBundleExecutable"] as? String,
+              !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\"),
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { throw WidgetSigningError.layout }
+        if path != "/" {
+            guard let settings = info["NSExtension"] as? [String: Any],
+                  let point = settings["NSExtensionPointIdentifier"] as? String,
+                  WidgetSigningPlan.supportsExtensionPoint(point) else {
+                throw WidgetSigningError.layout
+            }
+        }
+        let executable = folder.appendingPathComponent(name)
+        let entitlements = try WidgetSignedExecutable.read(executable)
+        return (.init(path: path, bundleID: id, originalEntitlements: entitlements), executable)
+    }
+
+    static func sign(app: URL, widgetPaths: [String], identity: URL, password: String,
+                     primary: URL, additional: [URL], workspace: URL) throws {
+        let base = try readTarget(app, path: "/")
+        let widgets = try widgetPaths.sorted().map { try readTarget(app, path: $0) }
+        guard let cert = Zsign.localP12Certificate(identity.path, password: password) else { throw WidgetSigningError.invalidIdentity }
+        let now = Date()
+        let main = try loadProfile(primary)
+        if let reason = main.whyIncompatible(base.0.bundleID, cert: cert, now: now) {
+            throw WidgetSigningError.primaryProfileMismatch(base.0.bundleID, reason)
+        }
+        let more = try additional.map(loadProfile)
+        for widget in widgets {
+            guard (more + [main]).contains(where: { $0.team == main.team && $0.allows(widget.0.bundleID, cert: cert, now: now) }) else {
+                throw WidgetSigningError.missingWidgetProfile(widget.0.bundleID)
+            }
+        }
+        let plan: [WidgetSigningPlan.Selection]
+        do {
+            plan = try WidgetSigningPlan.match(root: base.0, widgets: widgets.map { $0.0 }, primary: main,
+                                               extra: more, certificate: cert, now: now)
+        } catch WidgetSigningPlan.Failure.unauthorizedEntitlement {
+            throw WidgetSigningError.permissions(base.0.bundleID)
+        }
+        let plistPaths = try plan.enumerated().map { index, row in
+            let file = workspace.appendingPathComponent("SigningTarget-\(index).plist")
+            let data = try PropertyListSerialization.data(fromPropertyList: row.entitlements, format: .xml, options: 0)
+            try data.write(to: file, options: [.atomic, .completeFileProtection])
+            return file.path
+        }
+        guard Zsign.signWithExplicitProfiles(app: app.path, key: identity.path, password: password,
+                                            targets: plan.map(\.target.path), profiles: plan.map(\.profile.path),
+                                            entitlements: plistPaths) else { throw WidgetSigningError.signing }
+        for (index, row) in plan.enumerated() {
+            let folder = row.target.path == "/" ? app : app.appendingPathComponent(row.target.path, isDirectory: true)
+            let actual = try boundedData(folder.appendingPathComponent("embedded.mobileprovision"), limit: 4 * 1024 * 1024)
+            let expected = try boundedData(URL(fileURLWithPath: row.profile.path), limit: 4 * 1024 * 1024)
+            let signed = try WidgetSignedExecutable.read(index == 0 ? base.1 : widgets[index - 1].1)
+            guard actual == expected, NSDictionary(dictionary: row.entitlements).isEqual(to: signed),
+                  FileManager.default.isReadableFile(atPath: folder.appendingPathComponent("_CodeSignature/CodeResources").path)
+            else { throw WidgetSigningError.verification }
+        }
+    }
+}
+#endif

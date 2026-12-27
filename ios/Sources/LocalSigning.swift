@@ -90,6 +90,9 @@ struct LocalSigningOperation: Sendable {
         var seen = Set<String>()
         var expanded: UInt64 = 0
         var appRoots = Set<String>()
+#if IPA_WATCH_WIDGET_SIGNING
+        var widgetPaths = Set<String>()
+#endif
         for entry in archive {
             guard let clean = Self.safeEntryPath(entry.path), entry.type != .symlink,
                   seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted,
@@ -101,7 +104,24 @@ struct LocalSigningOperation: Sendable {
                 guard path[1].lowercased().hasSuffix(".app") else { throw LocalSigningFailure.archive }
                 appRoots.insert(String(path[1]))
             }
-            if let reason = Self.unsupportedComponent(in: clean) { throw reason }
+            if let reason = Self.unsupportedComponent(in: clean) {
+#if IPA_WATCH_WIDGET_SIGNING
+                if reason == .appExtension {
+                    let candidates = path.enumerated().filter { $0.element.lowercased().hasSuffix(".appex") }
+                    guard !path.contains(where: { $0.lowercased() == "sc_info" }),
+                          !path.dropFirst(2).contains(where: { $0.lowercased().hasSuffix(".app") }),
+                          candidates.count == 1, candidates.first?.offset == 3,
+                          path.count >= 4, path[2] == "PlugIns",
+                          path[3].hasSuffix(".appex") else { throw LocalSigningFailure.appExtension }
+                    widgetPaths.insert(String(path[2]) + "/" + String(path[3]))
+                    guard widgetPaths.count < WidgetSigningPlan.maxTargets else { throw LocalSigningFailure.appExtension }
+                } else {
+                    throw reason
+                }
+#else
+                throw reason
+#endif
+            }
             files.append((entry, inputRoot.appendingPathComponent(clean)))
         }
         guard appRoots.count == 1, let root = appRoots.first else { throw LocalSigningFailure.archive }
@@ -128,6 +148,17 @@ struct LocalSigningOperation: Sendable {
               fm.isReadableFile(atPath: app.appendingPathComponent(executable).path)
         else { throw LocalSigningFailure.archive }
 
+#if IPA_WATCH_WIDGET_SIGNING
+        if !widgetPaths.isEmpty {
+            try WidgetSigningOperation.sign(app: app, widgetPaths: Array(widgetPaths), identity: certificate,
+                                            password: password, primary: profile,
+                                            additional: WidgetProfileStore.paths(), workspace: working)
+        }
+        let didSignWidgets = !widgetPaths.isEmpty
+#else
+        let didSignWidgets = false
+#endif
+        if !didSignWidgets {
         // Only normal identity-based signing, with no bundle changes or entitlement overrides.
         let embedded = app.appendingPathComponent("embedded.mobileprovision")
         do {
@@ -146,6 +177,7 @@ struct LocalSigningOperation: Sendable {
               embeddedData == originalData,
               fm.fileExists(atPath: app.appendingPathComponent("_CodeSignature/CodeResources").path)
         else { throw LocalSigningFailure.verification }
+        }
         let file = outputRoot.appendingPathComponent(String(root.dropLast(4)) + "-signed.ipa")
         do {
             try fm.createDirectory(at: outputRoot, withIntermediateDirectories: true, attributes: protection)
@@ -410,6 +442,9 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_ONDEVICE_INSTALL
         case tlsChain
 #endif
+#if IPA_WATCH_WIDGET_SIGNING
+        case widgetProfiles
+#endif
         var id: String { rawValue }
         var key: LocalizedStringKey { LocalizedStringKey("local-sign-input-" + rawValue) }
         var fileExtension: String {
@@ -419,6 +454,9 @@ struct LocalSigningPage: View {
             case .profile: return "mobileprovision"
 #if IPA_WATCH_ONDEVICE_INSTALL
             case .tlsChain: return "json"
+#endif
+#if IPA_WATCH_WIDGET_SIGNING
+            case .widgetProfiles: return "mobileprovision"
 #endif
             }
         }
@@ -442,6 +480,9 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_ONDEVICE_INSTALL
             case .tlsChain: return "local-install-choose-json"
 #endif
+#if IPA_WATCH_WIDGET_SIGNING
+            case .widgetProfiles: return "local-sign-choose-profile"
+#endif
             }
         }
     }
@@ -456,6 +497,10 @@ struct LocalSigningPage: View {
     @State private var tlsChainSelection: String?
 #endif
     @State private var chosenNames: [Input: String] = [:]
+#if IPA_WATCH_WIDGET_SIGNING
+    @State private var widgetMessage: String?
+    @State private var confirmClearWidgets = false
+#endif
     @State private var fileMessage: LocalizedStringKey?
     @State private var password = ""
     @State private var savedName: String?
@@ -482,131 +527,193 @@ struct LocalSigningPage: View {
         (useSaved && savedName != nil) || (inputs[.certificate] != nil && inputs[.profile] != nil)
     }
 
-    var body: some View {
+    private var signingForm: some View {
         Form {
-            Section("local-sign-package-section") {
-                if let source {
-                    LabeledContent {
-                        Text(verbatim: source.asset.name)
-                    } label: {
-                        Text("local-sign-file-from-source")
-                    }
-                } else {
-                    importer(.ipa)
+            packageSection
+            identitySection
+            setupSections
+            actionSection
+        }
+    }
+
+    @ViewBuilder private var packageSection: some View {
+        Section("local-sign-package-section") {
+            if let source {
+                LabeledContent {
+                    Text(verbatim: source.asset.name)
+                } label: {
+                    Text("local-sign-file-from-source")
+                }
+            } else {
+                importer(.ipa)
+            }
+        }
+        .listRowBackground(rowBackdrop)
+        .disabled(inProgress)
+    }
+
+    @ViewBuilder private var identitySection: some View {
+        Section {
+            if let savedName {
+                LabeledContent("local-sign-saved-identity") {
+                    Text(verbatim: savedName).lineLimit(1)
+                }
+                Toggle("local-sign-use-saved", isOn: $useSaved)
+                    .accessibilityIdentifier("ipa-watch-local-sign-use-saved")
+                if source == nil {
+                    Button("local-sign-remove-identity", role: .destructive) { confirmRemove = true }
                 }
             }
-            .listRowBackground(rowBackdrop)
-            .disabled(inProgress)
-
-            Section {
-                if let savedName {
-                    LabeledContent("local-sign-saved-identity") {
-                        Text(verbatim: savedName).lineLimit(1)
+            if !useSaved || savedName == nil {
+                importer(.certificate)
+                importer(.profile)
+                SecureField("local-sign-password", text: $password)
+                    .textContentType(nil)
+                    .autocorrectionDisabled()
+                if source == nil {
+                    Button(LocalizedStringKey(savedName == nil ? "local-sign-save-identity" : "local-sign-replace-identity")) {
+                        confirmSave = true
                     }
-                    Toggle("local-sign-use-saved", isOn: $useSaved)
-                        .accessibilityIdentifier("ipa-watch-local-sign-use-saved")
-                    if source == nil {
-                        Button("local-sign-remove-identity", role: .destructive) { confirmRemove = true }
-                    }
+                    .disabled(inputs[.certificate] == nil || inputs[.profile] == nil)
+                    .accessibilityIdentifier("ipa-watch-local-sign-save-identity")
                 }
-                if !useSaved || savedName == nil {
-                    importer(.certificate)
-                    importer(.profile)
-                    SecureField("local-sign-password", text: $password)
-                        .textContentType(nil)
-                        .autocorrectionDisabled()
-                    if source == nil {
-                        Button(LocalizedStringKey(savedName == nil ? "local-sign-save-identity" : "local-sign-replace-identity")) {
-                            confirmSave = true
-                        }
-                        .disabled(inputs[.certificate] == nil || inputs[.profile] == nil)
-                        .accessibilityIdentifier("ipa-watch-local-sign-save-identity")
-                    }
-                }
-                if let fileMessage {
-                    Text(fileMessage).font(.footnote).foregroundStyle(.red)
-                        .accessibilityIdentifier("ipa-watch-local-sign-file-message")
-                }
-                Toggle("local-sign-authorization", isOn: $hasPermission)
-            } header: {
-                Text("local-sign-identity-section")
-            } footer: {
-                Text("local-sign-keychain-privacy")
             }
-            .listRowBackground(rowBackdrop)
-            .disabled(inProgress)
+            if let fileMessage {
+                Text(fileMessage).font(.footnote).foregroundStyle(.red)
+                    .accessibilityIdentifier("ipa-watch-local-sign-file-message")
+            }
+            Toggle("local-sign-authorization", isOn: $hasPermission)
+        } header: {
+            Text("local-sign-identity-section")
+        } footer: {
+            Text("local-sign-keychain-privacy")
+        }
+        .listRowBackground(rowBackdrop)
+        .disabled(inProgress)
+    }
 
+    @ViewBuilder private var setupSections: some View {
 #if IPA_WATCH_ONDEVICE_INSTALL
-            if source == nil {
-                Section("local-install-enrollment") {
-                    LocalInstallEnrollmentControls(pickChain: { tlsChainSelection = nil; pickingInput = .tlsChain }, importStatus: tlsChainSelection)
+        if source == nil {
+#if IPA_WATCH_WIDGET_SIGNING
+            Section("Extension provisioning profiles") {
+                Button("Add extension profiles") { pickingInput = .widgetProfiles }
+                if (try? WidgetProfileStore.paths().isEmpty) == false {
+                    Button("Remove saved extension profiles", role: .destructive) { confirmClearWidgets = true }
                 }
-                .listRowBackground(rowBackdrop)
-                .disabled(inProgress)
+                if let widgetMessage { Text(verbatim: widgetMessage).font(.footnote) }
+                Text("Choose profiles only when your current profile does not cover an extension. They stay on this iPhone.")
+                    .font(.footnote).foregroundStyle(.secondary)
             }
+            .listRowBackground(rowBackdrop)
+            .disabled(inProgress)
 #endif
-            Section {
+            Section("local-install-enrollment") {
+                LocalInstallEnrollmentControls(pickChain: { tlsChainSelection = nil; pickingInput = .tlsChain }, importStatus: tlsChainSelection)
+            }
+            .listRowBackground(rowBackdrop)
+            .disabled(inProgress)
+        }
+#endif
+    }
+
+    @ViewBuilder private var actionSection: some View {
+        Section {
 #if IPA_WATCH_ONDEVICE_INSTALL
+            Button("local-sign-install") {
+                guard LoopbackInstallCoordinator.hasChain else {
+                    status = "local-install-setup-needed"
+                    return
+                }
+                start()
+            }
+            .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+            .accessibilityIdentifier("ipa-watch-local-sign-run")
+#elseif IPA_WATCH_PRIVATE_INSTALL_TRIAL
+            if let trialHost = PrivateInstallTrial.configuredHost {
+                SecureField("private-install-invite", text: $trialInvite)
+                    .textContentType(nil)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
                 Button("local-sign-install") {
-                    guard LoopbackInstallCoordinator.hasChain else {
-                        status = "local-install-setup-needed"
+                    guard PrivateInstallTrial(invite: trialInvite, host: trialHost) != nil else {
+                        status = "private-install-invite-required"
                         return
                     }
-                    start()
+                    confirmTrial = true
                 }
                 .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
                 .accessibilityIdentifier("ipa-watch-local-sign-run")
-#elseif IPA_WATCH_PRIVATE_INSTALL_TRIAL
-                if let trialHost = PrivateInstallTrial.configuredHost {
-                    SecureField("private-install-invite", text: $trialInvite)
-                        .textContentType(nil)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    Button("local-sign-install") {
-                        guard PrivateInstallTrial(invite: trialInvite, host: trialHost) != nil else {
-                            status = "private-install-invite-required"
-                            return
-                        }
-                        confirmTrial = true
-                    }
+                if let trialFallback { Link("private-install-browser", destination: trialFallback) }
+            } else {
+                Button("local-sign-install") {}
+                    .disabled(true)
+                    .accessibilityIdentifier("ipa-watch-local-sign-run")
+                Text("local-sign-install-unavailable")
+            }
+#else
+            if SigningInstallHandoff.configured != nil {
+                Button("local-sign-install") { confirmDelivery = true }
                     .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
                     .accessibilityIdentifier("ipa-watch-local-sign-run")
-                    if let trialFallback { Link("private-install-browser", destination: trialFallback) }
-                } else {
-                    Button("local-sign-install") {}
-                        .disabled(true)
-                        .accessibilityIdentifier("ipa-watch-local-sign-run")
-                    Text("local-sign-install-unavailable")
-                }
-#else
-                if SigningInstallHandoff.configured != nil {
-                    Button("local-sign-install") { confirmDelivery = true }
-                        .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
-                        .accessibilityIdentifier("ipa-watch-local-sign-run")
-                } else {
-                    Button("local-sign-install") {}
-                        .disabled(true)
-                        .accessibilityIdentifier("ipa-watch-local-sign-run")
-                    Text("local-sign-install-unavailable")
-                }
-#endif
-                if source == nil {
-                    Button("local-sign-export") { start(exportOnly: true) }
-                        .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
-                        .accessibilityIdentifier("ipa-watch-local-sign-export")
-                }
-                if let phase { ProgressView(phase) }
-                if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
-                if let file {
-                    ShareLink(item: file) { Label("local-sign-save", systemImage: "square.and.arrow.up") }
-                }
-            } header: {
-                Text("local-sign-activity-section")
-            } footer: {
-                Text("local-sign-system-note")
+            } else {
+                Button("local-sign-install") {}
+                    .disabled(true)
+                    .accessibilityIdentifier("ipa-watch-local-sign-run")
+                Text("local-sign-install-unavailable")
             }
-            .listRowBackground(rowBackdrop)
+#endif
+            if source == nil {
+                Button("local-sign-export") { start(exportOnly: true) }
+                    .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                    .accessibilityIdentifier("ipa-watch-local-sign-export")
+            }
+            if let phase { ProgressView(phase) }
+            if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
+            if let file {
+                ShareLink(item: file) { Label("local-sign-save", systemImage: "square.and.arrow.up") }
+            }
+        } header: {
+            Text("local-sign-activity-section")
+        } footer: {
+            Text("local-sign-system-note")
         }
+        .listRowBackground(rowBackdrop)
+    }
+
+    private func selectedInput(_ kind: Input, _ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+#if IPA_WATCH_WIDGET_SIGNING
+        if kind == .widgetProfiles {
+            do { widgetMessage = "Saved extension profiles: " + String(try WidgetProfileStore.add(urls)) }
+            catch { widgetMessage = "These profiles could not be saved. Choose valid Apple provisioning profiles." }
+            return
+        }
+#endif
+        guard urls.count == 1, let selected = urls.first else {
+            fileMessage = "local-sign-choose-one"
+            return
+        }
+#if IPA_WATCH_ONDEVICE_INSTALL
+        if kind == .tlsChain {
+            guard kind.accepts(selected) else {
+                tlsChainSelection = "Choose the issued .json file."
+                return
+            }
+            do {
+                try LoopbackInstallCoordinator.importChain(selected)
+                tlsChainSelection = "Local HTTPS certificate validated."
+            } catch {
+                tlsChainSelection = "This certificate did not match the device key or domain, or iOS did not trust it."
+            }
+            return
+        }
+#endif
+        stage(selected, for: kind)
+    }
+
+    var body: some View {
+        signingForm
 #if IPA_WATCH_PRIVATE_INSTALL_TRIAL
         .alert("local-sign-install", isPresented: $confirmTrial) {
             Button("local-sign-install") { runPrivateTrial() }
@@ -629,31 +736,17 @@ struct LocalSigningPage: View {
             }
         }
         .background {
-            SigningFilesPresenter(selection: $pickingInput) { kind, urls in
-                guard !urls.isEmpty else { return }
-                guard urls.count == 1, let selected = urls.first else {
-                    fileMessage = "local-sign-choose-one"
-                    return
-                }
-#if IPA_WATCH_ONDEVICE_INSTALL
-                if kind == .tlsChain {
-                    guard kind.accepts(selected) else {
-                        tlsChainSelection = "Choose the issued .json file."
-                        return
-                    }
-                    do {
-                        try LoopbackInstallCoordinator.importChain(selected)
-                        tlsChainSelection = "Local HTTPS certificate validated."
-                    } catch {
-                        tlsChainSelection = "This certificate did not match the device key or domain, or iOS did not trust it."
-                    }
-                    return
-                }
-#endif
-                stage(selected, for: kind)
-            }
-            .frame(width: 0, height: 0)
+            SigningFilesPresenter(selection: $pickingInput, onSelect: selectedInput)
+                .frame(width: 0, height: 0)
         }
+#if IPA_WATCH_WIDGET_SIGNING
+        .confirmationDialog("Remove saved extension profiles?", isPresented: $confirmClearWidgets) {
+            Button("Remove extension profiles", role: .destructive) {
+                do { try WidgetProfileStore.clear(); widgetMessage = "Saved extension profiles removed." }
+                catch { widgetMessage = "The profiles could not be removed." }
+            }
+        }
+#endif
         .onAppear {
             guard !checkedKeychain else { return }
             checkedKeychain = true
@@ -972,10 +1065,42 @@ struct LocalSigningPage: View {
 #endif
                 }
 
-            } catch let error as LocalSigningFailure {
-                status = LocalizedStringKey(error.rawValue)
             } catch {
-                status = "local-sign-failed"
+#if IPA_WATCH_WIDGET_SIGNING
+                if let problem = error as? WidgetSigningError {
+                    switch problem {
+                    case .primaryProfileMismatch(let id, let reason):
+                        switch reason {
+                        case .expired:
+                            status = "The main app provisioning profile has expired. Choose a current profile for this app."
+                        case .certificate:
+                            status = "The main app provisioning profile does not include the selected signing certificate. Choose a matching profile."
+                        case .team:
+                            status = "The main app provisioning profile has inconsistent signing team details."
+                        case .bundleIdentifier:
+                            status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Choose its profile under Signing identity, not Extension provisioning profiles.")
+                        }
+                    case .missingWidgetProfile(let id):
+                        status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ". Add it under Signing & Installation → Extension provisioning profiles.")
+                    case .invalidProfile:
+                        status = "Could not verify the Apple provisioning profile."
+                    case .invalidIdentity:
+                        status = "Could not open or validate the saved signing certificate."
+                    case .permissions:
+                        status = "A required app or widget permission is not included in the selected profile."
+                    case .layout:
+                        status = "This beta supports standard WidgetKit and Share extensions only."
+                    case .signing, .verification:
+                        status = "Extension signing could not be verified. Nothing was installed."
+                    }
+                    return
+                }
+#endif
+                if let error = error as? LocalSigningFailure {
+                    status = LocalizedStringKey(error.rawValue)
+                } else {
+                    status = "local-sign-failed"
+                }
             }
         }
     }
