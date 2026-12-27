@@ -160,6 +160,7 @@ final class SourceDiscovery {
     private static let published = [
         "dev.esignreborn.app": Known(name: "esignreborn", catalog: "https://esignreborn.com/source.json"),
         "com.animecloud.rm": Known(name: "animecloud", website: "https://ipa.ameer.app/app/1739"),
+        "io.github.hubzzzgr.sidestoretv": Known(name: "sidetvstore", repo: "hubzzzgr/sidestore-tvos"),
         "com.xitrix.itorrent2": Known(name: "itorrent", repo: "xitrix/itorrent"),
         "com.t4mag0.vidgrab": Known(name: "vidgrab", repo: "iamjhe08/vidgrab",
                                   catalog: "https://iamjhe08.github.io/repo/vidgrab-source.json"),
@@ -392,7 +393,9 @@ final class SourceDiscovery {
             ? app.developerURL.flatMap { repository($0.absoluteString) } : nil
         let name = discoveryIdentity(app.displayName)
         let storedIdentity = Self.published[app.bundleId?.lowercased() ?? ""] ??
-            (app.bundleId == nil && name == "stremio" ? Self.published["com.stremio.pal"] : nil)
+            (app.bundleId == nil && name == "stremio" ? Self.published["com.stremio.pal"] : nil) ??
+            (app.bundleId == nil && app.repo.lowercased() == "hubzzzgr/sidestore-tvos"
+                ? Self.published["io.github.hubzzzgr.sidestoretv"] : nil)
         let known = storedIdentity?.name == name ? storedIdentity : nil
         if !manual.isEmpty && manualRepo == nil {
             guard let url = publicURL(manual) else { return [] }

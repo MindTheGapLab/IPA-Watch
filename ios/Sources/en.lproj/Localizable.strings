@@ -574,3 +574,82 @@
 "keyreach-showcase-keyboard" = "Arabic and English keyboard with swipe-to-switch";
 "keyreach-showcase-clipboard" = "Clipboard history, favorites, and Kuwaiti stickers";
 "keyreach-showcase-themes" = "Customizable themes and layout";
+
+"local-sign-title" = "Sign an IPA locally";
+"local-sign-input-ipa" = "Choose IPA from Files";
+"local-sign-input-certificate" = "Choose signing identity (.p12)";
+"local-sign-input-profile" = "Choose provisioning profile (.mobileprovision)";
+"local-sign-password" = "Certificate password";
+"local-sign-authorization" = "I have permission to sign this app";
+"local-sign-privacy" = "Your signing identity and password stay on this device. They are not saved by IPA Watch.";
+"local-sign-export" = "Sign and prepare export";
+"local-sign-install-note" = "This beta exports the signed file. It does not install it. iOS still checks your certificate and provisioning profile.";
+"local-sign-save" = "Share or save signed IPA";
+"local-sign-ready" = "Signed IPA ready to export.";
+"local-sign-invalid-archive" = "Choose a supported IPA that matches this app.";
+"local-sign-invalid-identity" = "Check the .p12 and .mobileprovision files.";
+"local-sign-unsupported" = "This beta does not support app extensions, nested apps, or App Store packages.";
+"local-sign-failed" = "An unexpected error stopped the signing process.";
+"local-sign-workspace-failed" = "Could not access the temporary signing files (SW01).";
+"local-sign-engine-setup-failed" = "Could not prepare the signing identity or provisioning profile (SS01).";
+"local-sign-engine-execution-failed" = "The signing engine could not sign this app bundle (SS02).";
+"local-sign-output-verification-failed" = "The signed package is missing required signing files (SS03).";
+"local-sign-export-failed" = "Signing finished, but the IPA could not be exported (SE01).";
+
+"local-sign-choose-ipa" = "Choose a file ending in .ipa.";
+"local-sign-choose-p12" = "Choose a file ending in .p12.";
+"local-sign-choose-profile" = "Choose a file ending in .mobileprovision.";
+"local-sign-open-failed" = "Could not open the file. If it is in iCloud, download it first and try again.";
+
+"local-sign-file-from-source" = "File from app source";
+"local-sign-signing" = "Signing on this iPhone…";
+"local-sign-source-failed" = "Could not download the IPA from this app’s source.";
+
+"local-sign-workspace" = "Signing & Installation";
+"local-sign-open-source" = "Sign this app";
+"local-sign-package-section" = "App package";
+"local-sign-identity-section" = "Signing identity";
+"local-sign-activity-section" = "Activity";
+
+"local-sign-install" = "Sign & Install";
+"local-sign-system-note" = "Confirm installation in the iOS prompt. iOS checks your signing identity.";
+"local-sign-delivery-consent" = "The signed IPA goes to the installation host. Your signing key and password stay on this iPhone. Host:";
+"local-sign-preparing-install" = "Preparing the iOS install…";
+"local-sign-confirm-ios" = "Confirm in the iOS prompt to install.";
+"local-sign-install-request-failed" = "Could not start installation. No app was marked as installed.";
+
+"local-sign-in-ipa-watch" = "Sign in IPA Watch";
+
+"local-sign-download-only" = "Download IPA";
+"local-sign-save-download" = "Save or share IPA";
+
+"local-sign-choose-one" = "Select one file, then tap Open.";
+
+"local-sign-saved-identity" = "Saved signing identity";
+"local-sign-use-saved" = "Use saved identity";
+"local-sign-remove-identity" = "Remove saved signing identity";
+"local-sign-save-identity" = "Save signing identity";
+"local-sign-replace-identity" = "Replace saved signing identity";
+"local-sign-confirm-save" = "Save on this iPhone";
+"local-sign-keychain-privacy" = "If you choose Save, the certificate, profile and password stay in this iPhone’s Keychain. They do not sync. You can remove them here.";
+"local-sign-keychain-error" = "Could not access the saved signing identity on this iPhone.";
+
+"private-install-invite" = "Private install invite";
+"private-install-start" = "Sign & Install Test App";
+"private-install-browser" = "Continue in Safari";
+"private-install-title" = "Private Install Test";
+"private-install-description" = "Paste the temporary private link. Turn on permission below. Only the bundled test app is signed and sent to your computer.";
+"private-install-consent" = "Only the signed test app goes to your computer over Tailscale for five minutes. Your signing identity files and password are not uploaded.";
+"private-install-browser-needed" = "Use Continue in Safari to finish with iOS.";
+"private-install-network-error" = "Could not prepare the install. Check Tailscale and ask for a fresh test link.";
+
+"private-install-source-start" = "Sign & Install";
+"private-install-source-title" = "Private installation";
+"private-install-source-description" = "Paste the private invite for this exact release, enable permission below, then use your saved identity. Downloading without installing is still available.";
+"private-install-source-consent" = "Only this approved signed app goes to your computer temporarily. iOS still checks the provisioning profile before installing.";
+"private-install-source-mismatch" = "The invite did not match this app and release, or expired. Get a new invite or use Download IPA.";
+"local-sign-app-extension" = "This app contains an extension, such as a widget. This beta cannot sign its extensions.";
+"local-sign-nested-app" = "This app contains a nested app. This beta cannot sign nested apps.";
+"local-sign-app-store-package" = "App Store-protected packages are not supported.";
+"private-install-invite-required" = "Installation needs the private link for this exact IPA. No file was uploaded.";
+"local-sign-install-unavailable" = "Installation is not configured. Nothing will be installed.";

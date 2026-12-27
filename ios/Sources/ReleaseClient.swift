@@ -7,7 +7,7 @@ enum ReleaseChannel: String, Codable, CaseIterable, Hashable {
         guard !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard title.range(of: #"\b(?:do not use|withdrawn|recalled|yanked)\b"#,
                           options: [.regularExpression, .caseInsensitive]) == nil else { return false }
-        let version = String((iTorrentReleaseVersion(tag, repo: repo)?.version ?? VersionParts(tag)?.version ?? tag).prefix(while: { $0 != "+" }))
+        let version = String((sideTVStoreReleaseVersion(tag, repo: repo)?.version ?? iTorrentReleaseVersion(tag, repo: repo)?.version ?? VersionParts(tag)?.version ?? tag).prefix(while: { $0 != "+" }))
         let development = #"(?:^|[^a-z])(?:nightly|dev|canary|snapshot|experimental)(?=$|[^a-z])"#
         let preview = #"(?:^|[^a-z])(?:pre[-_. ]?release|preview|alpha|beta|rc|release[-_. ]?candidate|testflight)(?=$|[^a-z])"#
         if String(tag.prefix(while: { $0 != "+" })).range(of: development, options: [.regularExpression, .caseInsensitive]) != nil ||

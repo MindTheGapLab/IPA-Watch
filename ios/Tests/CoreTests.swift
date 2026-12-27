@@ -4,6 +4,119 @@ import UIKit
 @testable import IPAWatch
 
 final class CoreTests: XCTestCase {
+#if IPA_WATCH_LOCAL_SIGNING
+    func testSigningUpdateSelectsOnlyOneEligibleAssetOrVerifiedVariant() throws {
+        let root = try XCTUnwrap(URL(string: "https://example.org/releases/"))
+        let one = Release.Asset(name: "App.ipa", url: root.appendingPathComponent("App.ipa"))
+        let two = Release.Asset(name: "Variant.ipa", url: root.appendingPathComponent("Variant.ipa"))
+        var app = TrackedApp(repo: "owner/app", installed: "1.0.0",
+                             latest: Release(tag: "v2.0.0", url: root, assets: [one]),
+                             bundleId: "org.example.app")
+        XCTAssertEqual(LocalSigningSource(app: app)?.asset, one)
+        app.latest?.assets.append(two)
+        XCTAssertNil(LocalSigningSource(app: app))
+        app.latest?.verifiedPackage = VerifiedPackage(bundleID: "org.example.app",
+                                                      version: "2.0.0", build: "1", assetURL: two.url)
+        XCTAssertEqual(LocalSigningSource(app: app)?.asset, two)
+        app.officialStoreInstallation = true
+        XCTAssertNil(LocalSigningSource(app: app))
+    }
+
+    func testInstallHandoffBuildsOnlySameHostAppleInstallLinks() throws {
+        let handoff = try XCTUnwrap(SigningInstallHandoff(address: "https://example.org"))
+        let ticket = String(repeating: "K", count: 43)
+        let link = try XCTUnwrap(handoff.installURL(ticket: ticket))
+        let parts = try XCTUnwrap(URLComponents(url: link, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(parts.scheme, "itms-services")
+        XCTAssertEqual(parts.queryItems?.first(where: { $0.name == "url" })?.value,
+                       "https://example.org/v1/install/" + ticket + "/manifest.plist")
+        XCTAssertNil(handoff.installURL(ticket: "../" + ticket))
+        XCTAssertNil(SigningInstallHandoff(address: "https://user:secret@example.org"))
+        XCTAssertNil(SigningInstallHandoff(address: "http://example.org"))
+    }
+
+    func testSigningPickerAllowsIdentityAndProfileFileTypes() throws {
+        let identity = LocalSigningPage.Input.certificate.pickerTypes
+        let profile = LocalSigningPage.Input.profile.pickerTypes
+        XCTAssertTrue(identity.contains { $0.identifier == "public.item" })
+        XCTAssertTrue(profile.contains { $0.identifier == "public.data" })
+        XCTAssertTrue(LocalSigningPage.Input.certificate.accepts(URL(fileURLWithPath: "/tmp/Certificate.P12")))
+        XCTAssertTrue(LocalSigningPage.Input.profile.accepts(URL(fileURLWithPath: "/tmp/Profile.mobileprovision")))
+        XCTAssertFalse(LocalSigningPage.Input.certificate.accepts(URL(fileURLWithPath: "/tmp/Certificate.p12.zip")))
+    }
+
+    func testLocalSigningChecksSelectedFilenameWithoutProviderType() {
+        let ipa = LocalSigningPage.Input.ipa
+        XCTAssertTrue(ipa.accepts(URL(fileURLWithPath: "/tmp/Sample.IPA", isDirectory: false)))
+        XCTAssertFalse(ipa.accepts(URL(fileURLWithPath: "/tmp/Sample.ipa.zip", isDirectory: false)))
+        XCTAssertFalse(ipa.accepts(URL(fileURLWithPath: "/tmp/Folder.ipa", isDirectory: true)))
+        XCTAssertFalse(ipa.accepts(URL(string: "https://example.org/Sample.ipa")!))
+        let key = URL(fileURLWithPath: "/tmp/Identity.p12", isDirectory: false)
+        XCTAssertFalse(ipa.accepts(key))
+        XCTAssertTrue(LocalSigningPage.Input.certificate.accepts(key))
+        XCTAssertFalse(LocalSigningPage.Input.profile.accepts(key))
+    }
+
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+    func testPrivateInstallTrialRestrictsOriginAndTicket() throws {
+        let host = "test-host.example.ts.net"
+        let token = String(repeating: "x", count: 43)
+        let base = "https://" + host + "/probe/"
+        let trial = try XCTUnwrap(PrivateInstallTrial(invite: base + token, host: host))
+        XCTAssertNil(PrivateInstallTrial(invite: base + token, host: nil))
+        XCTAssertNil(PrivateInstallTrial(invite: base + token + "?leak=1", host: host))
+        XCTAssertNil(PrivateInstallTrial(invite: base + token, host: "other.example.ts.net"))
+        XCTAssertNil(trial.handoff(for: "//other.example/open"))
+        XCTAssertNotNil(trial.handoff(for: "/probe/" + token + "/open"))
+        XCTAssertEqual(trial.handoff(for: "/probe/" + token + "/open")?.web.host, host)
+    }
+#endif
+
+    func testSavedSigningIdentityKeychainRoundTripReplaceAndRemove() throws {
+        let service = "org.ipawatch.tests." + UUID().uuidString
+        let store = SigningIdentityKeychain(service: service)
+        defer { try? store.remove() }
+        XCTAssertNil(try store.load())
+        let first = SavedSigningIdentity(certificate: Data([1]), profile: Data([2]), password: "fixture", name: "first")
+        try store.save(first)
+        let loaded = try XCTUnwrap(SigningIdentityKeychain(service: service).load())
+        XCTAssertEqual(loaded.certificate, first.certificate)
+        XCTAssertEqual(loaded.profile, first.profile)
+        XCTAssertEqual(loaded.password, first.password)
+        XCTAssertEqual(loaded.name, first.name)
+        let second = SavedSigningIdentity(certificate: Data([3]), profile: Data([4]), password: "", name: "second")
+        try store.save(second)
+        XCTAssertEqual(try store.load()?.name, second.name)
+        try store.remove()
+        XCTAssertNil(try store.load())
+    }
+
+    func testLocalSigningDistinguishesPreparationAndBundleSigningFailure() {
+        XCTAssertEqual(LocalSigningOperation.engineFailure(returnedSuccess: false, callbackResult: nil), .setup)
+        XCTAssertEqual(LocalSigningOperation.engineFailure(returnedSuccess: true, callbackResult: nil), .setup)
+        XCTAssertEqual(LocalSigningOperation.engineFailure(returnedSuccess: false, callbackResult: false), .engine)
+        XCTAssertEqual(LocalSigningOperation.engineFailure(returnedSuccess: true, callbackResult: false), .engine)
+        XCTAssertEqual(LocalSigningOperation.engineFailure(returnedSuccess: false, callbackResult: true), .engine)
+        XCTAssertNil(LocalSigningOperation.engineFailure(returnedSuccess: true, callbackResult: true))
+    }
+
+    func testLocalSigningExplainsUnsupportedPackageComponents() {
+        XCTAssertNil(LocalSigningOperation.unsupportedComponent(in: "Payload/Sample.app/Info.plist"))
+        XCTAssertEqual(LocalSigningOperation.unsupportedComponent(in: "Payload/Sample.app/PlugIns/Widget.APPEX/Info.plist"), .appExtension)
+        XCTAssertEqual(LocalSigningOperation.unsupportedComponent(in: "Payload/Sample.app/Watch/Companion.app/Info.plist"), .nestedApp)
+        XCTAssertEqual(LocalSigningOperation.unsupportedComponent(in: "Payload/Sample.app/SC_Info/Receipt"), .appStorePackage)
+    }
+
+    func testLocalSigningRejectsUnsafePackageEntries() {
+        XCTAssertEqual(LocalSigningOperation.safeEntryPath("Payload/Fixture.app/Info.plist"), "Payload/Fixture.app/Info.plist")
+        XCTAssertEqual(LocalSigningOperation.safeEntryPath("Payload/Fixture.app/"), "Payload/Fixture.app")
+        for path in ["/Payload/Fixture.app", "Payload/../credentials.p12", "Payload//Fixture.app",
+                     "Payload/Fixture.app/./Info.plist", "Payload/..\\credentials.p12", "Other/file"] {
+            XCTAssertNil(LocalSigningOperation.safeEntryPath(path), path)
+        }
+    }
+#endif
+
     func testAppShowcaseImportsPublisherMediaAndPreservesItInCatalogCopy() throws {
         let data = Data(#"""
         {"name":"Publisher","apps":[{"name":"Sample","bundleIdentifier":"org.example.sample",
@@ -282,6 +395,20 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(app.comparison(with: release), .current)
         XCTAssertEqual(app.releaseVersions(release).base?.version, "1.0.0")
         XCTAssertEqual(release.tag, "v1.98.16")
+    }
+
+    func testSideTVstorePublicTagIncludesBuildAndOfficialIcon() {
+        let tag = "v0.7.0-tvos.0702"
+        let repo = "hubzzzgr/sidestore-tvos"
+        let title = "SideTVstore 0.7.0 (0702)"
+        XCTAssertTrue(ReleaseChannel.stable.matches(tag, prerelease: false, title: title, repo: repo))
+        XCTAssertFalse(ReleaseChannel.beta.matches(tag, prerelease: false, title: title, repo: repo))
+        XCTAssertFalse(ReleaseChannel.stable.matches(tag, prerelease: true, title: title, repo: repo))
+        XCTAssertFalse(ReleaseChannel.stable.matches(tag, prerelease: false, title: title, repo: "other/project"))
+        XCTAssertEqual(sideTVStoreReleaseVersion(tag, repo: repo)?.version, "0.7.0")
+        XCTAssertEqual(sideTVStoreReleaseVersion(tag, repo: repo)?.build, "0702")
+        let app = TrackedApp(repo: repo, installed: "", latest: nil)
+        XCTAssertEqual(app.displayIconURL?.host, "raw.githubusercontent.com")
     }
 
     func testITorrentStableTagIncludesBuildNumber() {

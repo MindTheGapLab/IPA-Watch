@@ -1,0 +1,973 @@
+#if IPA_WATCH_LOCAL_SIGNING
+import Foundation
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+import CryptoKit
+#endif
+import Security
+import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
+import ZIPFoundation
+import Zsign
+
+enum LocalSigningFailure: String, Error {
+    case archive = "local-sign-invalid-archive"
+    case identity = "local-sign-invalid-identity"
+    case appExtension = "local-sign-app-extension"
+    case nestedApp = "local-sign-nested-app"
+    case appStorePackage = "local-sign-app-store-package"
+    case workspace = "local-sign-workspace-failed"
+    case setup = "local-sign-engine-setup-failed"
+    case engine = "local-sign-engine-execution-failed"
+    case verification = "local-sign-output-verification-failed"
+    case export = "local-sign-export-failed"
+}
+
+struct LocalSigningOperation: Sendable {
+    let ipa: URL
+    let certificate: URL
+    let profile: URL
+    let password: String
+    let expectedBundleID: String?
+
+    private static let queue = DispatchQueue(label: "org.ipawatch.app.local-signing", qos: .userInitiated)
+    private static let maximumExpandedBytes: UInt64 = 1024 * 1024 * 1024
+
+    func run() async throws -> URL {
+        try await withCheckedThrowingContinuation { continuation in
+            Self.queue.async {
+                continuation.resume(with: Result { try signAndExport() })
+            }
+        }
+    }
+
+    static func safeEntryPath(_ name: String) -> String? {
+        guard !name.hasPrefix("/"), !name.contains("\\"),
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
+        let clean = name.hasSuffix("/") ? String(name.dropLast()) : name
+        let segments = clean.split(separator: "/", omittingEmptySubsequences: false)
+        guard segments.first == "Payload",
+              segments.allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }) else { return nil }
+        return clean
+    }
+
+    static func unsupportedComponent(in entry: String) -> LocalSigningFailure? {
+        for part in entry.split(separator: "/").dropFirst(2) {
+            let name = part.lowercased()
+            if name == "sc_info" { return .appStorePackage }
+            if name.hasSuffix(".appex") { return .appExtension }
+            if name.hasSuffix(".app") { return .nestedApp }
+        }
+        return nil
+    }
+
+    // The pinned signer calls back synchronously only after beginning bundle signing.
+    static func engineFailure(returnedSuccess: Bool, callbackResult: Bool?) -> LocalSigningFailure? {
+        guard let callbackResult else { return .setup }
+        return returnedSuccess && callbackResult ? nil : .engine
+    }
+
+    private func signAndExport() throws -> URL {
+        let fm = FileManager.default
+        let inputs = [ipa, certificate, profile]
+        let scoped = inputs.filter { $0.startAccessingSecurityScopedResource() }
+        defer { scoped.forEach { $0.stopAccessingSecurityScopedResource() } }
+        guard ipa.pathExtension.lowercased() == "ipa", certificate.pathExtension.lowercased() == "p12",
+              profile.pathExtension.lowercased() == "mobileprovision", !password.utf8.contains(0),
+              bounded(certificate, 4 * 1024 * 1024), bounded(profile, 4 * 1024 * 1024) else {
+            throw LocalSigningFailure.identity
+        }
+        let id = UUID().uuidString
+        let working = fm.temporaryDirectory.appendingPathComponent("IPAWatchSigning-" + id, isDirectory: true)
+        let inputRoot = working.appendingPathComponent("Input", isDirectory: true)
+        let outputRoot = fm.temporaryDirectory.appendingPathComponent("IPAWatchSigned-" + id, isDirectory: true)
+        let protection: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+        defer { try? fm.removeItem(at: working) }
+        do { try fm.createDirectory(at: inputRoot, withIntermediateDirectories: true, attributes: protection) }
+        catch { throw LocalSigningFailure.workspace }
+        guard let archive = try? Archive(url: ipa, accessMode: .read) else { throw LocalSigningFailure.archive }
+        var files: [(Entry, URL)] = []
+        var seen = Set<String>()
+        var expanded: UInt64 = 0
+        var appRoots = Set<String>()
+        for entry in archive {
+            guard let clean = Self.safeEntryPath(entry.path), entry.type != .symlink,
+                  seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted,
+                  seen.count <= 30_000, UInt64(entry.uncompressedSize) <= Self.maximumExpandedBytes - expanded
+            else { throw LocalSigningFailure.archive }
+            expanded += UInt64(entry.uncompressedSize)
+            let path = clean.split(separator: "/")
+            if path.count > 1 {
+                guard path[1].lowercased().hasSuffix(".app") else { throw LocalSigningFailure.archive }
+                appRoots.insert(String(path[1]))
+            }
+            if let reason = Self.unsupportedComponent(in: clean) { throw reason }
+            files.append((entry, inputRoot.appendingPathComponent(clean)))
+        }
+        guard appRoots.count == 1, let root = appRoots.first else { throw LocalSigningFailure.archive }
+        for (entry, destination) in files.sorted(by: { $0.1.path < $1.1.path }) {
+            if entry.type == .directory {
+                try fm.createDirectory(at: destination, withIntermediateDirectories: true, attributes: protection)
+            } else {
+                try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true,
+                                       attributes: protection)
+                do { _ = try archive.extract(entry, to: destination) }
+                catch { throw LocalSigningFailure.archive }
+            }
+        }
+        let payload = inputRoot.appendingPathComponent("Payload", isDirectory: true)
+        let app = payload.appendingPathComponent(root, isDirectory: true)
+        let info = app.appendingPathComponent("Info.plist")
+        guard bounded(info, 2 * 1024 * 1024),
+              let infoData = try? Data(contentsOf: info),
+              let plist = (try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil)) as? [String: Any],
+              let bundle = plist["CFBundleIdentifier"] as? String, !bundle.isEmpty,
+              expectedBundleID.map({ $0.caseInsensitiveCompare(bundle) == .orderedSame }) ?? true,
+              let executable = plist["CFBundleExecutable"] as? String, executable != ".", executable != "..",
+              !executable.isEmpty, !executable.contains("/"), !executable.contains("\\"),
+              fm.isReadableFile(atPath: app.appendingPathComponent(executable).path)
+        else { throw LocalSigningFailure.archive }
+
+        // Only normal identity-based signing, with no bundle changes or entitlement overrides.
+        let embedded = app.appendingPathComponent("embedded.mobileprovision")
+        do {
+            if fm.fileExists(atPath: embedded.path) { try fm.removeItem(at: embedded) }
+        } catch { throw LocalSigningFailure.workspace }
+        var callbackResult: Bool?
+        let signed = Zsign.sign(appPath: app.path, provisionPath: profile.path,
+                                p12Path: certificate.path, p12Password: password,
+                                completion: { callbackResult = $0 })
+        if let failure = Self.engineFailure(returnedSuccess: signed, callbackResult: callbackResult) {
+            throw failure
+        }
+        guard bounded(embedded, 4 * 1024 * 1024),
+              let embeddedData = try? Data(contentsOf: embedded),
+              let originalData = try? Data(contentsOf: profile),
+              embeddedData == originalData,
+              fm.fileExists(atPath: app.appendingPathComponent("_CodeSignature/CodeResources").path)
+        else { throw LocalSigningFailure.verification }
+        let file = outputRoot.appendingPathComponent(String(root.dropLast(4)) + "-signed.ipa")
+        do {
+            try fm.createDirectory(at: outputRoot, withIntermediateDirectories: true, attributes: protection)
+            try fm.zipItem(at: payload, to: file, shouldKeepParent: true)
+            return file
+        } catch {
+            try? fm.removeItem(at: outputRoot)
+            throw LocalSigningFailure.export
+        }
+    }
+
+    private func bounded(_ url: URL, _ maximum: Int) -> Bool {
+        guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+              let size = values.fileSize else { return false }
+        return values.isRegularFile == true && size > 0 && size <= maximum
+    }
+}
+
+struct LocalSigningSource {
+    let bundleID: String
+    let asset: Release.Asset
+
+    init?(app: TrackedApp) {
+        guard !app.isAppStoreSource, app.officialStoreInstallation != true, app.sourceMissing != true,
+              let release = app.release,
+              let bundleID = app.bundleId ?? release.verifiedPackage?.bundleID,
+              !bundleID.isEmpty else { return nil }
+        let assets = release.assets.filter {
+            isAppIPA($0.name) && $0.url.scheme?.lowercased() == "https" &&
+                publicURL($0.url.absoluteString) != nil
+        }
+        let chosen: Release.Asset?
+        if let verified = release.verifiedPackage,
+           verified.bundleID.caseInsensitiveCompare(bundleID) == .orderedSame,
+           let match = assets.first(where: { $0.url == verified.assetURL }) {
+            chosen = match
+        } else {
+            chosen = assets.count == 1 ? assets.first : nil
+        }
+        guard let chosen else { return nil }
+        self.bundleID = bundleID
+        self.asset = chosen
+    }
+
+    func download(into directory: URL) async throws -> URL {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.timeoutIntervalForResource = 300
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        let (file, response) = try await session.download(from: asset.url, delegate: SecureRedirect())
+        let limit: Int64 = 512 * 1024 * 1024
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              http.url?.scheme?.lowercased() == "https",
+              http.expectedContentLength <= limit,
+              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+              size > 0, Int64(size) <= limit else { throw URLError(.cannotDecodeContentData) }
+        let target = directory.appendingPathComponent("Source.ipa")
+        try FileManager.default.moveItem(at: file, to: target)
+        return target
+    }
+
+    private final class SecureRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            let allowed = request.url.map {
+                $0.scheme?.lowercased() == "https" && publicURL($0.absoluteString) != nil
+            } ?? false
+            completionHandler(allowed ? request : nil)
+        }
+    }
+}
+
+struct SavedSigningIdentity: Codable {
+    let certificate: Data
+    let profile: Data
+    let password: String
+    let name: String
+
+    static let limit = 4 * 1024 * 1024
+    var isValid: Bool {
+        (1...Self.limit).contains(certificate.count) &&
+        (1...Self.limit).contains(profile.count) &&
+        password.utf8.count <= 4096 && !password.utf8.contains(0) &&
+        !name.isEmpty && name.utf8.count <= 1024
+    }
+
+    func stage(in directory: URL) throws -> (URL, URL) {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: false,
+                               attributes: [.protectionKey: FileProtectionType.complete, .posixPermissions: 0o700])
+        let certificateURL = directory.appendingPathComponent("Identity.p12")
+        let profileURL = directory.appendingPathComponent("Profile.mobileprovision")
+        for (data, url) in [(certificate, certificateURL), (profile, profileURL)] {
+            try data.write(to: url, options: .completeFileProtection)
+            try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        }
+        return (certificateURL, profileURL)
+    }
+}
+
+struct SigningIdentityKeychain {
+    enum Failure: Error { case invalid, unavailable }
+    var service = "org.ipawatch.app.local-signing.identity.v1"
+
+    private var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: "default",
+         kSecAttrSynchronizable as String: false]
+    }
+
+    func load() throws -> SavedSigningIdentity? {
+        var request = query
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var value: CFTypeRef?
+        let result = SecItemCopyMatching(request as CFDictionary, &value)
+        if result == errSecItemNotFound { return nil }
+        guard result == errSecSuccess, let data = value as? Data else { throw Failure.unavailable }
+        let identity = try PropertyListDecoder().decode(SavedSigningIdentity.self, from: data)
+        guard identity.isValid else { throw Failure.invalid }
+        return identity
+    }
+
+    func save(_ identity: SavedSigningIdentity) throws {
+        guard identity.isValid else { throw Failure.invalid }
+        let data = try PropertyListEncoder().encode(identity)
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        ]
+        var add = query
+        add.merge(attributes) { _, replacement in replacement }
+        let result = SecItemAdd(add as CFDictionary, nil)
+        if result == errSecSuccess { return }
+        guard result == errSecDuplicateItem,
+              SecItemUpdate(query as CFDictionary, attributes as CFDictionary) == errSecSuccess
+        else { throw Failure.unavailable }
+    }
+
+    func remove() throws {
+        let result = SecItemDelete(query as CFDictionary)
+        guard result == errSecSuccess || result == errSecItemNotFound else { throw Failure.unavailable }
+    }
+}
+
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+struct PrivateInstallTrial {
+    static let bundleID = "org.ipawatch.installtrial"
+    static let fixtureDigest = "b59871b8786fd9356c9b078ae958299a94ff9c569843f49e9ce50ecddf139190"
+    private static let token = #"[A-Za-z0-9_-]{43}"#
+    static var configuredHost: String? {
+        Bundle.main.object(forInfoDictionaryKey: "IPAWatchPrivateTrialHost") as? String
+    }
+    let target: URL
+
+    init?(invite: String, host: String?) {
+        guard let host, host.range(of: #"^[a-z0-9-]+[.][a-z0-9-]+[.]ts[.]net$"#, options: .regularExpression) != nil,
+              let c = URLComponents(string: invite.trimmingCharacters(in: .whitespacesAndNewlines)),
+              c.scheme == "https", c.host == host, c.user == nil, c.password == nil,
+              c.query == nil, c.fragment == nil, c.port == nil,
+              c.percentEncodedPath.range(of: "^/probe/" + Self.token + "$", options: .regularExpression) != nil,
+              let u = c.url else { return nil }
+        target = u
+    }
+
+    struct Handoff {
+        let native: URL
+        let web: URL
+    }
+
+    func handoff(for path: String) -> Handoff? {
+        guard path.range(of: "^/probe/" + Self.token + "/open$", options: .regularExpression) != nil,
+              var parts = URLComponents(url: target, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = path
+        guard let web = parts.url else { return nil }
+        parts.path = String(path.dropLast(4)) + "manifest.plist"
+        guard let manifest = parts.url,
+              let native = SelfUpdate.systemInstallLink(httpsManifest: manifest.absoluteString) else { return nil }
+        return Handoff(native: native, web: web)
+    }
+
+    struct ApprovedSource: Decodable {
+        let bundleID: String
+        let url: String
+        let sha256: String
+        let size: Int
+
+        func matches(bundle: String, assetURL: URL) -> Bool {
+            bundle.caseInsensitiveCompare(bundleID) == .orderedSame &&
+            url == assetURL.absoluteString && (1...33_554_432).contains(size) &&
+            sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil
+        }
+
+        func verify(_ file: URL) throws {
+            guard (1...33_554_432).contains(size), !bundleID.isEmpty,
+                  sha256.range(of: #"^[0-9a-f]{64}$"#, options: .regularExpression) != nil,
+                  let actualSize = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize, actualSize == size,
+                  SHA256.hash(data: try Data(contentsOf: file, options: .mappedIfSafe))
+                    .map({ String(format: "%02x", $0) }).joined() == sha256
+            else { throw URLError(.cannotDecodeContentData) }
+        }
+    }
+    func approvedSource() async throws -> ApprovedSource {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.urlCache = nil
+        cfg.timeoutIntervalForResource = 12
+        let session = URLSession(configuration: cfg)
+        defer { session.finishTasksAndInvalidate() }
+        var request = URLRequest(url: target)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (body, response) = try await session.data(for: request, delegate: NoRedirect())
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200, http.url == target,
+              body.count <= 8192 else { throw URLError(.badServerResponse) }
+        return try JSONDecoder().decode(ApprovedSource.self, from: body)
+    }
+
+    func prepare(_ file: URL, maximumBytes: Int = 2_097_152) async throws -> Handoff {
+        struct Result: Decodable { let path: String }
+        let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0
+        guard (1...min(maximumBytes, 33_554_432)).contains(size) else { throw URLError(.dataLengthExceedsMaximum) }
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.urlCache = nil
+        config.timeoutIntervalForResource = 20
+        let session = URLSession(configuration: config)
+        defer { session.finishTasksAndInvalidate() }
+        var req = URLRequest(url: target)
+        req.httpMethod = "POST"
+        req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        let (body, response) = try await session.upload(for: req, fromFile: file, delegate: NoRedirect())
+        guard let http = response as? HTTPURLResponse, http.statusCode == 201, http.url == target,
+              body.count <= 1024, let parsed = try? JSONDecoder().decode(Result.self, from: body),
+              let handoff = handoff(for: parsed.path) else { throw URLError(.badServerResponse) }
+        return handoff
+    }
+
+    static func fixture() throws -> URL {
+        guard let url = Bundle.main.url(forResource: "IPA-Watch-Install-Test-unsigned", withExtension: "ipa"),
+              let data = try? Data(contentsOf: url), data.count < 50_000,
+              SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == fixtureDigest
+        else { throw LocalSigningFailure.archive }
+        return url
+    }
+
+    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(_ session: URLSession, task: URLSessionTask,
+                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                        completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+            completionHandler(nil)
+        }
+    }
+}
+#endif
+
+struct LocalSigningPage: View {
+    enum Input: String, CaseIterable, Identifiable {
+        case ipa, certificate, profile
+        var id: String { rawValue }
+        var key: LocalizedStringKey { LocalizedStringKey("local-sign-input-" + rawValue) }
+        var fileExtension: String {
+            switch self {
+            case .ipa: return "ipa"
+            case .certificate: return "p12"
+            case .profile: return "mobileprovision"
+            }
+        }
+
+        var pickerTypes: [UTType] {
+            // Providers may tag the same extension as generic data rather than
+            // the certificate/profile type. Verify the extension after selection.
+            let common: [UTType] = [.item, .data]
+            return UTType(filenameExtension: fileExtension).map { [$0] + common } ?? common
+        }
+
+        func accepts(_ url: URL) -> Bool {
+            url.isFileURL && url.pathExtension.lowercased() == fileExtension && !url.hasDirectoryPath
+        }
+
+        var selectionError: LocalizedStringKey {
+            switch self {
+            case .ipa: return "local-sign-choose-ipa"
+            case .certificate: return "local-sign-choose-p12"
+            case .profile: return "local-sign-choose-profile"
+            }
+        }
+    }
+
+    var source: LocalSigningSource? = nil
+    let pageBackdrop: AnyView
+    let rowBackdrop: AnyView
+    let usesThemedBackground: Bool
+    @State private var inputs: [Input: URL] = [:]
+    @State private var pickingInput: Input?
+    @State private var chosenNames: [Input: String] = [:]
+    @State private var fileMessage: LocalizedStringKey?
+    @State private var password = ""
+    @State private var savedName: String?
+    @State private var checkedKeychain = false
+    @State private var useSaved = false
+    @State private var confirmRemove = false
+    @State private var confirmSave = false
+    private let keychain = SigningIdentityKeychain()
+    @State private var hasPermission = false
+    @State private var phase: LocalizedStringKey?
+    @State private var status: LocalizedStringKey?
+    @State private var file: URL?
+    @State private var confirmDelivery = false
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+    @State private var trialInvite = ""
+    @State private var confirmTrial = false
+    @State private var trialFallback: URL?
+#endif
+    @Environment(\.openURL) private var openURL
+
+    private var hasPackage: Bool { source != nil || inputs[.ipa] != nil }
+    private var inProgress: Bool { phase != nil }
+    private var hasSigningIdentity: Bool {
+        (useSaved && savedName != nil) || (inputs[.certificate] != nil && inputs[.profile] != nil)
+    }
+
+    var body: some View {
+        Form {
+            Section("local-sign-package-section") {
+                if let source {
+                    LabeledContent {
+                        Text(verbatim: source.asset.name)
+                    } label: {
+                        Text("local-sign-file-from-source")
+                    }
+                } else {
+                    importer(.ipa)
+                }
+            }
+            .listRowBackground(rowBackdrop)
+            .disabled(inProgress)
+
+            Section {
+                if let savedName {
+                    LabeledContent("local-sign-saved-identity") {
+                        Text(verbatim: savedName).lineLimit(1)
+                    }
+                    Toggle("local-sign-use-saved", isOn: $useSaved)
+                        .accessibilityIdentifier("ipa-watch-local-sign-use-saved")
+                    if source == nil {
+                        Button("local-sign-remove-identity", role: .destructive) { confirmRemove = true }
+                    }
+                }
+                if !useSaved || savedName == nil {
+                    importer(.certificate)
+                    importer(.profile)
+                    SecureField("local-sign-password", text: $password)
+                        .textContentType(nil)
+                        .autocorrectionDisabled()
+                    if source == nil {
+                        Button(LocalizedStringKey(savedName == nil ? "local-sign-save-identity" : "local-sign-replace-identity")) {
+                            confirmSave = true
+                        }
+                        .disabled(inputs[.certificate] == nil || inputs[.profile] == nil)
+                        .accessibilityIdentifier("ipa-watch-local-sign-save-identity")
+                    }
+                }
+                if let fileMessage {
+                    Text(fileMessage).font(.footnote).foregroundStyle(.red)
+                        .accessibilityIdentifier("ipa-watch-local-sign-file-message")
+                }
+                Toggle("local-sign-authorization", isOn: $hasPermission)
+            } header: {
+                Text("local-sign-identity-section")
+            } footer: {
+                Text("local-sign-keychain-privacy")
+            }
+            .listRowBackground(rowBackdrop)
+            .disabled(inProgress)
+
+            Section {
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+                if let trialHost = PrivateInstallTrial.configuredHost {
+                    SecureField("private-install-invite", text: $trialInvite)
+                        .textContentType(nil)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button("local-sign-install") {
+                        guard PrivateInstallTrial(invite: trialInvite, host: trialHost) != nil else {
+                            status = "private-install-invite-required"
+                            return
+                        }
+                        confirmTrial = true
+                    }
+                    .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                    .accessibilityIdentifier("ipa-watch-local-sign-run")
+                    if let trialFallback { Link("private-install-browser", destination: trialFallback) }
+                } else {
+                    Button("local-sign-install") {}
+                        .disabled(true)
+                        .accessibilityIdentifier("ipa-watch-local-sign-run")
+                    Text("local-sign-install-unavailable")
+                }
+#else
+                if SigningInstallHandoff.configured != nil {
+                    Button("local-sign-install") { confirmDelivery = true }
+                        .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                        .accessibilityIdentifier("ipa-watch-local-sign-run")
+                } else {
+                    Button("local-sign-install") {}
+                        .disabled(true)
+                        .accessibilityIdentifier("ipa-watch-local-sign-run")
+                    Text("local-sign-install-unavailable")
+                }
+#endif
+                if source == nil {
+                    Button("local-sign-export") { start(exportOnly: true) }
+                        .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                        .accessibilityIdentifier("ipa-watch-local-sign-export")
+                }
+                if let phase { ProgressView(phase) }
+                if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
+                if let file {
+                    ShareLink(item: file) { Label("local-sign-save", systemImage: "square.and.arrow.up") }
+                }
+            } header: {
+                Text("local-sign-activity-section")
+            } footer: {
+                Text("local-sign-system-note")
+            }
+            .listRowBackground(rowBackdrop)
+        }
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+        .alert("local-sign-install", isPresented: $confirmTrial) {
+            Button("local-sign-install") { runPrivateTrial() }
+            Button("cancel", role: .cancel) {}
+        } message: {
+            Text("private-install-source-consent")
+        }
+#endif
+        .scrollContentBackground(usesThemedBackground ? .hidden : .visible)
+        .background { pageBackdrop }
+        .navigationTitle("local-sign-workspace")
+        .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(inProgress)
+        .confirmationDialog("local-sign-install", isPresented: $confirmDelivery, titleVisibility: .visible) {
+            Button("local-sign-install") { start() }
+            Button("cancel", role: .cancel) {}
+        } message: {
+            if let host = SigningInstallHandoff.configured?.host {
+                Text(WatchLanguage.text("local-sign-delivery-consent") + " " + host)
+            }
+        }
+        .background {
+            SigningFilesPresenter(selection: $pickingInput) { kind, urls in
+                guard !urls.isEmpty else { return }
+                guard urls.count == 1, let selected = urls.first else {
+                    fileMessage = "local-sign-choose-one"
+                    return
+                }
+                stage(selected, for: kind)
+            }
+            .frame(width: 0, height: 0)
+        }
+        .onAppear {
+            guard !checkedKeychain else { return }
+            checkedKeychain = true
+            refreshSavedIdentity()
+        }
+        .alert("local-sign-save-identity", isPresented: $confirmSave) {
+            Button("local-sign-confirm-save") { saveIdentity() }
+            Button("cancel", role: .cancel) {}
+        } message: {
+            Text("local-sign-keychain-privacy")
+        }
+        .alert("local-sign-remove-identity", isPresented: $confirmRemove) {
+            Button("local-sign-remove-identity", role: .destructive) {
+                do {
+                    try keychain.remove()
+                    savedName = nil
+                    useSaved = false
+                    fileMessage = nil
+                } catch {
+                    fileMessage = "local-sign-keychain-error"
+                }
+            }
+            Button("cancel", role: .cancel) {}
+        }
+        .onDisappear {
+            // Presenting Files must not clear inputs from this navigation page.
+            guard pickingInput == nil else { return }
+            password = ""
+            for file in inputs.values {
+                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+            }
+            inputs = [:]
+            chosenNames = [:]
+            discardOutput()
+        }
+    }
+
+    private func stage(_ selected: URL, for kind: Input) {
+        guard kind.accepts(selected) else {
+            fileMessage = kind.selectionError
+            return
+        }
+        let scoped = selected.startAccessingSecurityScopedResource()
+        defer { if scoped { selected.stopAccessingSecurityScopedResource() } }
+        let fm = FileManager.default
+        let staging = fm.temporaryDirectory.appendingPathComponent("IPAWatchInput-" + UUID().uuidString, isDirectory: true)
+        let target = staging.appendingPathComponent("Selection." + kind.fileExtension)
+        do {
+            let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            let values = try selected.resourceValues(forKeys: keys)
+            let maximum = kind == .ipa ? 512 * 1024 * 1024 : 4 * 1024 * 1024
+            guard values.isRegularFile == true, values.isSymbolicLink != true,
+                  let length = values.fileSize, length > 0, length <= maximum else {
+                throw LocalSigningFailure.archive
+            }
+            try fm.createDirectory(at: staging, withIntermediateDirectories: false,
+                                   attributes: [.protectionKey: FileProtectionType.complete,
+                                                .posixPermissions: 0o700])
+            try fm.copyItem(at: selected, to: target)
+            try fm.setAttributes([.protectionKey: FileProtectionType.complete,
+                                  .posixPermissions: 0o600], ofItemAtPath: target.path)
+            if let previous = inputs[kind] {
+                try? fm.removeItem(at: previous.deletingLastPathComponent())
+            }
+            discardOutput()
+            inputs[kind] = target
+            chosenNames[kind] = selected.lastPathComponent
+            fileMessage = nil
+            status = nil
+        } catch {
+            try? fm.removeItem(at: staging)
+            fileMessage = "local-sign-open-failed"
+        }
+    }
+
+    private func importer(_ kind: Input) -> some View {
+        Button {
+            fileMessage = nil
+            pickingInput = kind
+        } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(kind.key)
+                    if let name = chosenNames[kind] {
+                        Text(verbatim: name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                Spacer()
+                if inputs[kind] != nil {
+                    Image(systemName: "checkmark.circle.fill").accessibilityHidden(true)
+                }
+            }
+        }
+        .accessibilityIdentifier("ipa-watch-local-sign-" + kind.rawValue)
+    }
+
+    private func discardOutput() {
+        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        file = nil
+    }
+
+    private func refreshSavedIdentity() {
+        do {
+            savedName = try keychain.load()?.name
+            useSaved = savedName != nil
+        } catch {
+            useSaved = false
+            fileMessage = "local-sign-keychain-error"
+        }
+    }
+
+    private func saveIdentity() {
+        guard let cert = inputs[.certificate], let profile = inputs[.profile] else { return }
+        do {
+            let identity = SavedSigningIdentity(certificate: try Data(contentsOf: cert),
+                                                profile: try Data(contentsOf: profile),
+                                                password: password,
+                                                name: chosenNames[.certificate] ?? "Signing identity")
+            try keychain.save(identity)
+            savedName = identity.name
+            useSaved = true
+            fileMessage = nil
+            password = ""
+            for kind in [Input.certificate, .profile] {
+                if let file = inputs.removeValue(forKey: kind) {
+                    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                }
+                chosenNames.removeValue(forKey: kind)
+            }
+        } catch {
+            fileMessage = "local-sign-keychain-error"
+        }
+    }
+
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+    private func runPrivateTrial() {
+        guard !inProgress, hasPermission, hasPackage, hasSigningIdentity,
+              let trial = PrivateInstallTrial(invite: trialInvite, host: PrivateInstallTrial.configuredHost) else { return }
+        trialInvite = ""
+        trialFallback = nil
+        discardOutput()
+        status = nil
+        phase = source == nil ? "local-sign-signing" : "downloading-ipa"
+        let selectedSource = source
+        let localIPA = inputs[.ipa]
+        let manualCertificate = inputs[.certificate]
+        let manualProfile = inputs[.profile]
+        let saved = useSaved && savedName != nil
+        let typedPassword = password
+        password = ""
+        Task { @MainActor in
+            let downloadFolder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("IPAWatchApprovedDownload-" + UUID().uuidString, isDirectory: true)
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("IPAWatchPrivateTrial-" + UUID().uuidString, isDirectory: true)
+            defer {
+                try? FileManager.default.removeItem(at: folder)
+                try? FileManager.default.removeItem(at: downloadFolder)
+                phase = nil
+            }
+            do {
+                let ipa: URL
+                let approval: PrivateInstallTrial.ApprovedSource
+                do {
+                    approval = try await trial.approvedSource()
+                    if let selectedSource {
+                        guard approval.matches(bundle: selectedSource.bundleID, assetURL: selectedSource.asset.url) else {
+                            status = "private-install-source-mismatch"
+                            return
+                        }
+                        try FileManager.default.createDirectory(at: downloadFolder, withIntermediateDirectories: false,
+                                                               attributes: [.protectionKey: FileProtectionType.complete])
+                        ipa = try await selectedSource.download(into: downloadFolder)
+                    } else if let localIPA {
+                        ipa = localIPA
+                    } else { return }
+                    try approval.verify(ipa)
+                } catch {
+                    status = "private-install-source-mismatch"
+                    return
+                }
+                phase = "local-sign-signing"
+                let p12: URL
+                let profile: URL
+                let secret: String
+                if saved {
+                    do {
+                        guard let identity = try keychain.load() else { throw SigningIdentityKeychain.Failure.unavailable }
+                        (p12, profile) = try identity.stage(in: folder)
+                        secret = identity.password
+                    } catch {
+                        status = "local-sign-keychain-error"
+                        return
+                    }
+                } else {
+                    guard let manualCertificate, let manualProfile else { throw LocalSigningFailure.identity }
+                    p12 = manualCertificate
+                    profile = manualProfile
+                    secret = typedPassword
+                }
+                let output = try await LocalSigningOperation(ipa: ipa, certificate: p12, profile: profile,
+                    password: secret, expectedBundleID: approval.bundleID).run()
+                defer { try? FileManager.default.removeItem(at: output.deletingLastPathComponent()) }
+                phase = "local-sign-preparing-install"
+                do {
+                    let handoff = try await trial.prepare(output, maximumBytes: 33_554_432)
+                    trialFallback = handoff.web
+                    openURL(handoff.native) { accepted in
+                        status = accepted ? "local-sign-confirm-ios" : "private-install-browser-needed"
+                    }
+                } catch {
+                    status = "private-install-network-error"
+                }
+            } catch let error as LocalSigningFailure {
+                status = LocalizedStringKey(error.rawValue)
+            } catch {
+                status = "local-sign-failed"
+            }
+        }
+    }
+#endif
+
+    private func start(exportOnly: Bool = false) {
+        guard hasSigningIdentity, hasPermission, !inProgress,
+              source != nil || inputs[.ipa] != nil else { return }
+        discardOutput()
+        let localIPA = inputs[.ipa]
+        let chosen = source
+        let manualCertificate = inputs[.certificate]
+        let manualProfile = inputs[.profile]
+        let saved = useSaved && savedName != nil
+        let typedPassword = password
+        password = ""
+        status = nil
+        phase = chosen == nil ? "local-sign-signing" : "downloading-ipa"
+        Task { @MainActor in
+            defer { phase = nil }
+            let directory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("IPAWatchSource-" + UUID().uuidString, isDirectory: true)
+            defer {
+                if chosen != nil { try? FileManager.default.removeItem(at: directory) }
+            }
+            let identityDirectory = FileManager.default.temporaryDirectory
+                .appendingPathComponent("IPAWatchSavedInput-" + UUID().uuidString, isDirectory: true)
+            defer { if saved { try? FileManager.default.removeItem(at: identityDirectory) } }
+            do {
+                let ipa: URL
+                if let chosen {
+                    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                                           attributes: [.protectionKey: FileProtectionType.complete])
+                    do { ipa = try await chosen.download(into: directory) }
+                    catch {
+                        status = "local-sign-source-failed"
+                        return
+                    }
+                } else if let localIPA {
+                    ipa = localIPA
+                } else {
+                    return
+                }
+                phase = "local-sign-signing"
+                let certificate: URL
+                let profile: URL
+                let secret: String
+                if saved {
+                    do {
+                        guard let identity = try keychain.load() else { throw SigningIdentityKeychain.Failure.unavailable }
+                        let staged = try identity.stage(in: identityDirectory)
+                        certificate = staged.0
+                        profile = staged.1
+                        secret = identity.password
+                    } catch {
+                        status = "local-sign-keychain-error"
+                        return
+                    }
+                } else {
+                    guard let manualCertificate, let manualProfile else { throw LocalSigningFailure.identity }
+                    certificate = manualCertificate
+                    profile = manualProfile
+                    secret = typedPassword
+                }
+                let operation = LocalSigningOperation(ipa: ipa, certificate: certificate, profile: profile,
+                                                     password: secret, expectedBundleID: chosen?.bundleID)
+                let signed = try await operation.run()
+                if exportOnly {
+                    file = signed
+                    status = "local-sign-ready"
+                } else if let delivery = SigningInstallHandoff.configured {
+                    defer { try? FileManager.default.removeItem(at: signed.deletingLastPathComponent()) }
+                    phase = "local-sign-preparing-install"
+                    do {
+                        let link = try await delivery.prepare(signedIPA: signed)
+                        openURL(link) { accepted in
+                            status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
+                        }
+                    } catch {
+                        status = "local-sign-install-request-failed"
+                    }
+                } else {
+                    try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
+                    status = "local-sign-install-unavailable"
+                }
+            } catch let error as LocalSigningFailure {
+                status = LocalizedStringKey(error.rawValue)
+            } catch {
+                status = "local-sign-failed"
+            }
+        }
+    }
+}
+// Present the system picker as its own UIKit controller instead of embedding
+// it as the content of a SwiftUI sheet. "Open" explicitly confirms a selection.
+private struct SigningFilesPresenter: UIViewControllerRepresentable {
+    @Binding var selection: LocalSigningPage.Input?
+    let onSelect: (LocalSigningPage.Input, [URL]) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController() }
+
+    func updateUIViewController(_ controller: UIViewController, context: Context) {
+        guard let kind = selection, !context.coordinator.presenting else { return }
+        let coordinator = context.coordinator
+        coordinator.presenting = true
+        // Do not present while SwiftUI is applying this update.
+        Task { @MainActor in
+            guard controller.viewIfLoaded?.window != nil else {
+                coordinator.presenting = false
+                selection = nil
+                return
+            }
+            var presenter = controller
+            while let parent = presenter.parent { presenter = parent }
+            while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+                presenter = presented
+            }
+            coordinator.completion = { urls in
+                onSelect(kind, urls)
+                selection = nil
+                coordinator.completion = nil
+                coordinator.presenting = false
+            }
+            let picker = UIDocumentPickerViewController(forOpeningContentTypes: kind.pickerTypes, asCopy: true)
+            picker.delegate = coordinator
+            picker.allowsMultipleSelection = true
+            picker.isModalInPresentation = true
+            presenter.present(picker, animated: true)
+        }
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var presenting = false
+        var completion: (([URL]) -> Void)?
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            completion?(urls)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            completion?([])
+        }
+    }
+}
+#endif

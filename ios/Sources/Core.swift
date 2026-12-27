@@ -143,6 +143,7 @@ struct TrackedApp: Identifiable, Codable {
             "openminis/ictrl": "https://raw.githubusercontent.com/OpenMinis/iCTRL/HEAD/iCTRLApp/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png",
             "sami-wali/ryp0": "https://raw.githubusercontent.com/Sami-Wali/ryP0/HEAD/assets/icons/ryP0-iOS-Dark-1024%401x.png",
             "livecontainer/livecontainer": "https://raw.githubusercontent.com/LiveContainer/LiveContainer/HEAD/Resources/Assets.xcassets/AppIcon.appiconset/AppIcon1024.png",
+            "hubzzzgr/sidestore-tvos": "https://raw.githubusercontent.com/hubzzzgr/SideStore-tvOS/v0.7.0-tvos.0702/AltStore/Resources/Icons.xcassets/AppIcon.appiconset/1024.png",
             "sidestore/sidestore": "https://raw.githubusercontent.com/SideStore/SideStore/HEAD/AltStore/Resources/Icons.xcassets/AppIcon.appiconset/1024.png",
             "kolbicz/wqfiles": "https://raw.githubusercontent.com/kolbicz/WQFiles/HEAD/icons/AppIcon1024.png",
             "mchinamd57764/wqtoolkit": "https://raw.githubusercontent.com/MchinaMd57764/WQToolkit/HEAD/worse_query/Assets.xcassets/AppIcon.appiconset/AppIcon.png",
@@ -268,7 +269,7 @@ struct TrackedApp: Identifiable, Codable {
             return (release.verifiedPackage.flatMap { VersionParts($0.label) },
                     selectedPackage(release).flatMap { asjTokAssetVersions($0.name) }.flatMap { VersionParts($0.tweak) })
         }
-        return (release.verifiedPackage.flatMap { VersionParts($0.label) } ?? iTorrentReleaseVersion(release.tag, repo: repo) ?? VersionParts(release.rolling?.version ?? release.baseVersion ?? (isRyukGramRepository ? "" : release.tag)),
+        return (release.verifiedPackage.flatMap { VersionParts($0.label) } ?? sideTVStoreReleaseVersion(release.tag, repo: repo) ?? iTorrentReleaseVersion(release.tag, repo: repo) ?? VersionParts(release.rolling?.version ?? release.baseVersion ?? (isRyukGramRepository ? "" : release.tag)),
          VersionParts(release.tweakVersion ?? (isRyukGramRepository ? release.tag : "")))
     }
 
@@ -516,6 +517,15 @@ func versionStatus(_ installed: String, _ latest: String) -> VersionStatus {
         }
         return a.count == b.count ? .current : a.count < b.count ? .update : .ahead
     }
+}
+
+func sideTVStoreReleaseVersion(_ tag: String, repo: String) -> VersionParts? {
+    guard repo.caseInsensitiveCompare("hubzzzgr/sidestore-tvos") == .orderedSame,
+          let marker = tag.range(of: "-tvos.", options: .caseInsensitive),
+          tag.range(of: #"^v?\d+\.\d+\.\d+-tvos\.\d+$"#, options: [.regularExpression, .caseInsensitive]) != nil else {
+        return nil
+    }
+    return VersionParts("\(tag[..<marker.lowerBound]) (\(tag[marker.upperBound...]))")
 }
 
 func iTorrentReleaseVersion(_ tag: String, repo: String) -> VersionParts? {

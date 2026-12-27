@@ -171,6 +171,9 @@ struct WatchView: View {
         case installedVersion(InstalledVersionDraft)
         case buildVerificationDetails(String)
         case confirmInstallation(InstallConfirmation)
+        #if IPA_WATCH_LOCAL_SIGNING
+        case signingUpdate(String)
+        #endif
         case inventoryShortcutSetup
         case addSource
 
@@ -181,6 +184,9 @@ struct WatchView: View {
             case .sourcePreview: return "preview"
             case .installedVersion(let draft): return "version:" + draft.appID
             case .confirmInstallation(let item): return "confirm-install:" + item.id + ":" + item.version
+            #if IPA_WATCH_LOCAL_SIGNING
+            case .signingUpdate(let id): return "signing-update:" + id
+            #endif
             case .inventoryShortcutSetup: return "inventory-shortcut-setup"
             case .discovery(let id): return "discovery:" + id
             case .manualSource(let id): return "manual-source:" + id
@@ -296,7 +302,6 @@ struct WatchView: View {
     }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("ipa-watch-signer") private var signer = ""
     @State private var search = ""
     @State private var selectedInventoryApps = Set<String>()
     @State private var shortcutInventory = false
@@ -779,6 +784,22 @@ struct WatchView: View {
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("ipa-watch-close-document-picker")
             }
+        #if IPA_WATCH_LOCAL_SIGNING
+        case .signingUpdate(let id):
+            NavigationStack {
+                if let app = store.apps.first(where: { $0.id == id }),
+                   let source = LocalSigningSource(app: app) {
+                    signingUpdatePage(app, source: source)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("done") { presentation = nil }
+                            }
+                        }
+                } else {
+                    Text("no-release-assets")
+                }
+            }
+        #endif
         case .confirmInstallation(let item):
             NavigationStack {
                 Form {
@@ -1868,13 +1889,21 @@ struct WatchView: View {
         let app = route.tracked ? (store.apps.first { $0.id == route.app.id } ?? route.app) : route.app
         let settings = route.tracked ? AnyView(addCard { compactAppDetails(app) }) : nil
         let action: (() -> Void)?
-        if route.tracked && app.canCheck { action = { Task { await store.check(app.id) } } }
+        if route.tracked && app.canCheck { action = { Task { await store.check(app.id, refresh: true) } } }
         else if let track = route.trackingAction {
             action = { afterShowcaseDismiss = track; showcaseRoute = nil }
         } else { action = nil }
+        var updateDestination: AnyView? = nil
+        #if IPA_WATCH_LOCAL_SIGNING
+        if route.tracked, store.errors[app.id] == nil, (!app.isInstalled || app.hasUpdate),
+           let source = LocalSigningSource(app: app) {
+            updateDestination = AnyView(signingUpdatePage(app, source: source))
+        }
+        #endif
         return AnyView(NavigationStack {
             AppShowcasePage(app: app, tracked: route.tracked, busy: store.pending.contains(app.id),
-                            settings: settings, action: action, load: { await store.showcaseMetadata(app) })
+                            checkStatus: route.tracked && app.canCheck ? cardStatus(app) : nil,
+                            settings: settings, action: action, updateDestination: updateDestination, load: { await store.showcaseMetadata(app) })
                 .background { themeBackground }
                 .tint(themeAccent)
                 .navigationTitle("app-details")
@@ -2226,12 +2255,6 @@ struct WatchView: View {
                 settingsDisclosureRow("library-settings", expanded: $showingLibrarySettings,
                                       identifier: "ipa-watch-settings-library")
                 if showingLibrarySettings {
-                    Picker("preferred-signer", selection: $signer) {
-                        Text("ask-each-time").tag("")
-                        ForEach(SigningInstaller.allCases, id: \.self) { installer in
-                            Text(LocalizedStringKey(installer.titleKey)).tag(String(describing: installer))
-                        }
-                    }
                     Button("backup-export") {
                         if let data = try? store.backup() {
                             backupDocument = WatchBackup(data: data)
@@ -2262,6 +2285,16 @@ struct WatchView: View {
             if showingAdvancedSettings {
                 settingsSection.listRowBackground(settingsRowBackdrop)
             }
+#if IPA_WATCH_LOCAL_SIGNING
+            NavigationLink {
+                LocalSigningPage(pageBackdrop: settingsPageBackdrop, rowBackdrop: settingsRowBackdrop,
+                                 usesThemedBackground: usesCustomTheme || isSystemDark)
+            } label: {
+                Label("local-sign-workspace", systemImage: "signature")
+            }
+            .accessibilityIdentifier("ipa-watch-local-sign-settings")
+            .listRowBackground(settingsRowBackdrop)
+#endif
             aboutSection.listRowBackground(settingsRowBackdrop)
         }
         return AnyView(list)
@@ -4239,6 +4272,57 @@ struct WatchView: View {
         content()
     }
 
+    #if IPA_WATCH_LOCAL_SIGNING
+    private func signingUpdatePage(_ app: TrackedApp, source: LocalSigningSource) -> some View {
+        Form {
+            Section("local-sign-package-section") {
+                Label {
+                    Text(verbatim: app.displayName)
+                } icon: {
+                    AppIcon(app: app, size: 36)
+                }
+                if let release = app.release {
+                    Text(verbatim: release.versionLabel)
+                }
+                Text(verbatim: source.asset.name).font(.caption).foregroundStyle(.secondary)
+            }
+            Section("local-sign-workspace") {
+                NavigationLink {
+                    LocalSigningPage(source: source, pageBackdrop: appsPageBackdrop, rowBackdrop: appsRowBackdrop,
+                                     usesThemedBackground: usesCustomTheme || isSystemDark)
+                } label: {
+                    #if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+                    Label(LocalizedStringKey(PrivateInstallTrial.configuredHost == nil ?
+                                             "local-sign-in-ipa-watch" : "private-install-source-start"), systemImage: "signature")
+                    #else
+                    Label("local-sign-in-ipa-watch", systemImage: "signature")
+                    #endif
+                }
+                .accessibilityIdentifier("ipa-watch-update-local-signer")
+                if case .ready(let file)? = ipaDownloads.transfers[source.asset.url]?.status {
+                    ShareLink(item: file) {
+                        Label("local-sign-save-download", systemImage: "square.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("ipa-watch-update-save")
+                } else if isDownloadingIPA(source.asset.url) {
+                    ipaTransferStatus(source.asset, appID: app.id)
+                } else {
+                    Button {
+                        startDownload(source.asset, appID: app.id, using: .share)
+                    } label: {
+                        Label("local-sign-download-only", systemImage: "arrow.down.circle")
+                    }
+                    .accessibilityIdentifier("ipa-watch-update-download")
+                }
+            }
+        }
+        .navigationTitle(LocalizedStringKey(app.isInstalled ? "update" : "install-card"))
+        .navigationBarTitleDisplayMode(.inline)
+        .scrollContentBackground(.hidden)
+        .background { themeBackground }
+    }
+    #endif
+
     @ViewBuilder
     private func cardAction(_ app: TrackedApp) -> some View {
         if app.isLCSign {
@@ -4261,8 +4345,20 @@ struct WatchView: View {
                 (app.repo != "mengangs/ipadn" || !$0.name.lowercased().contains("-lite-"))
             }) {
                 cardActionChrome {
+                    #if IPA_WATCH_LOCAL_SIGNING
+                    if LocalSigningSource(app: app) != nil {
+                        Button(LocalizedStringKey(app.hasUpdate ? "update" : "install-card")) {
+                            presentation = .signingUpdate(app.id)
+                        }
+                        .buttonStyle(.borderless)
+                    } else {
+                        downloadButton(asset, appID: app.id, version: release.tag, simple: true,
+                                       action: app.hasUpdate ? "update" : "install-card")
+                    }
+                    #else
                     downloadButton(asset, appID: app.id, version: release.tag, simple: true,
                                    action: app.hasUpdate ? "update" : "install-card")
+                    #endif
                 }
             }
         }
@@ -4442,7 +4538,8 @@ struct WatchView: View {
                         .accessibilityLabel(Text("ai-bundle-id") + Text(": ") + Text(verbatim: bundleID))
                         .accessibilityIdentifier("ipa-watch-app-bundle-id")
                 }
-                if let release = app.release, app.comparison(with: release) == .buildUnverified {
+                if store.errors[app.id] == nil, let release = app.release,
+                   app.comparison(with: release) == .buildUnverified {
                     Label("buildUnverified", systemImage: "info.circle")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -4742,7 +4839,14 @@ struct WatchView: View {
                                 if let developer = candidate.developer { Text(developer).font(.caption) }
                             }
                         }
-                        LabeledContent("latest-version", value: candidate.release?.versionLabel ?? WatchLanguage.text("unknown-version"))
+                        if isCurrent, let error = store.errors[id], error == "catalog-app-not-found" || error == "source-unavailable" {
+                            if let release = candidate.release {
+                                LabeledContent("ipa-previous-release", value: release.versionLabel)
+                            }
+                            Text(LocalizedStringKey(error)).font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            LabeledContent("latest-version", value: candidate.release?.versionLabel ?? WatchLanguage.text("unknown-version"))
+                        }
                         Link(candidate.entry?.catalogLabel ?? candidate.repo ?? candidate.url.host ?? candidate.url.absoluteString, destination: candidate.url).font(.caption)
                         if isCurrent {
                             Label(WatchLanguage.text("current-update-source"), systemImage: "checkmark.circle")
@@ -4966,24 +5070,18 @@ struct WatchView: View {
     private func downloadButton(_ asset: Release.Asset, appID: String, version: String?, simple: Bool = false, action: LocalizedStringKey = "update") -> some View {
         if case .ready(let file)? = ipaDownloads.transfers[asset.url]?.status {
             readyIPAButton(file)
-        } else if simple, let preferred = SigningInstaller.allCases.first(where: { String(describing: $0) == signer }) {
-            Button(action) { startDownload(asset, appID: appID, using: preferred) }
-                .buttonStyle(.borderless).disabled(isDownloadingIPA(asset.url))
         } else {
-        Menu {
-            ForEach(SigningInstaller.allCases, id: \.self) { installer in
-                Button(LocalizedStringKey(installer.titleKey)) {
-                    field = nil
-                    startDownload(asset, appID: appID, using: installer)
+            Button {
+                startDownload(asset, appID: appID, using: .share)
+            } label: {
+                if isDownloadingIPA(asset.url) {
+                    ProgressView()
+                } else {
+                    Label("local-sign-download-only", systemImage: "arrow.down.circle")
                 }
             }
-        } label: {
-            if isDownloadingIPA(asset.url) { ProgressView() }
-            else if simple { Text(action).fontWeight(.semibold) }
-            else { Label("Install \(asset.name)", systemImage: "square.and.arrow.down") }
-        }
-        .disabled(isDownloadingIPA(asset.url))
-        .accessibilityHint(Text("choose-installer"))
+            .buttonStyle(.borderless)
+            .disabled(isDownloadingIPA(asset.url))
         }
     }
 

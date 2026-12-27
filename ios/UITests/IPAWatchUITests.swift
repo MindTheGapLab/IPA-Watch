@@ -354,6 +354,30 @@ final class IPAWatchUITests: XCTestCase {
         XCTAssertTrue(app.buttons["ipa-watch-details-remove"].firstMatch.exists)
     }
 
+#if IPA_WATCH_LOCAL_SIGNING
+    func testLocalSigningPageStartsWithoutCredentialsAndExportDisabled() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-ipa-watch-language", "en", "-ipa-watch-periodic", "NO"]
+        app.launch()
+        let settings = app.descendants(matching: .any)["ipa-watch-settings-tab"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        settings.tap()
+        let signing = app.buttons["ipa-watch-local-sign-settings"]
+        reveal(signing, in: app)
+        signing.tap()
+        let certificate = app.buttons["ipa-watch-local-sign-certificate"]
+        XCTAssertTrue(certificate.waitForExistence(timeout: 8))
+        let run = app.buttons["ipa-watch-local-sign-run"]
+        reveal(run, in: app)
+        XCTAssertFalse(run.isEnabled)
+        reveal(certificate, in: app)
+        certificate.tap()
+        let filesControls = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label IN %@", ["Cancel", "Browse", "Recents", "Open"])).firstMatch
+        XCTAssertTrue(filesControls.waitForExistence(timeout: 10), "Expected the system Files sheet to open")
+    }
+#endif
+
     func testFeaturedShowsSideTVstoreImmediatelyAfterSideStore() {
         continueAfterFailure = false
         let app = XCUIApplication()

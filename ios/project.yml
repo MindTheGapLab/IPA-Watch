@@ -1,5 +1,7 @@
 name: IPAWatch
 packages:
+  LocalZsign:
+    path: Vendor/Zsign
   ZIPFoundation:
     url: https://github.com/weichsel/ZIPFoundation
     exactVersion: "0.9.21"
@@ -13,6 +15,8 @@ targets:
     sources: [Sources]
     dependencies:
       - package: ZIPFoundation
+      - package: LocalZsign
+        product: Zsign
     info:
       path: Generated/Info.plist
       properties:

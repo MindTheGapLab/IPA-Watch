@@ -4,8 +4,10 @@ struct AppShowcasePage: View {
     let app: TrackedApp
     let tracked: Bool
     let busy: Bool
+    let checkStatus: Text?
     let settings: AnyView?
     let action: (() -> Void)?
+    var updateDestination: AnyView? = nil
     let load: () async -> AppShowcase?
 
     @State private var fetched: AppShowcase?
@@ -117,6 +119,23 @@ struct AppShowcasePage: View {
             ViewThatFits(in: .horizontal) {
                 HStack { actions }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading) { actions }
+            }
+            if let updateDestination {
+                NavigationLink {
+                    updateDestination
+                } label: {
+                    Label(LocalizedStringKey(app.isInstalled ? "update" : "install-card"), systemImage: "arrow.down.circle")
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("ipa-watch-showcase-update")
+            }
+            if tracked, busy {
+                ProgressView("checking")
+                    .accessibilityIdentifier("ipa-watch-showcase-check-status")
+            } else if let checkStatus {
+                checkStatus.font(.footnote).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("ipa-watch-showcase-check-status")
             }
         }
         .padding(14)
