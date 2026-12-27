@@ -1,0 +1,150 @@
+name: Build Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_target:
+        description: "Minimum iOS deployment target (16.0 = max device compat, 27.0 = iOS 27+ only)"
+        required: false
+        type: choice
+        options:
+          - "16.0"
+          - "26.0"
+          - "27.0"
+        default: "16.0"
+  push:
+    branches:
+      - reconstructed-1.4
+    paths:
+      - "ios/**"
+      - "tools/**"
+      - ".github/workflows/build-ios.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ipa:
+    name: Build Unsigned iOS IPA (Xcode 27 / iOS 27.3 SDK)
+    runs-on: xcode-27
+    timeout-minutes: 35
+    env:
+      IOS_DEPLOYMENT_TARGET: ${{ inputs.deployment_target || '16.0' }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Select latest Xcode 27.x and generate Xcode project
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode="$(find /Applications -maxdepth 1 -type d -name 'Xcode_27*.app' -o -maxdepth 1 -type d -name 'Xcode*.app' | python3 -c 'import re,sys; print(next(iter(sorted(set(sys.stdin.read().splitlines()), key=lambda p:tuple(map(int,re.findall(r"\d+",p))), reverse=True)), ""))')"
+          test -n "$xcode"
+          export DEVELOPER_DIR="$xcode/Contents/Developer"
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          fi
+          mkdir -p ios/Tests/OriginalThemeFixtures ios/Tests/CompatibilityFixtures
+          xcodegen generate --spec ios/project.yml --project ios
+
+      - name: Cache Rust idevice FFI artifact (libidevice_ffi.a + header)
+        id: idevice-cache
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/ipawatch-idevice-prebuilt
+          key: idevice-7bd551c16-ios-${{ env.IOS_DEPLOYMENT_TARGET }}-${{ hashFiles('tools/prepare-ios-pairing.py', 'tools/prepare-paired-install.py') }}-v3
+
+      - name: Build pinned iOS device-services static library (on cache miss)
+        if: steps.idevice-cache.outputs.cache-hit != 'true'
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          set -euo pipefail
+          library="$RUNNER_TEMP/ipawatch-idevice-src"
+          target_dir="$RUNNER_TEMP/ipawatch-device-target"
+          prebuilt="$RUNNER_TEMP/ipawatch-idevice-prebuilt"
+
+          git init "$library"
+          git -C "$library" fetch --depth=1 https://github.com/jkcoxson/idevice.git 7bd551c16c6dd2e058740d85a2d9399a51a776e9
+          git -C "$library" checkout --detach FETCH_HEAD
+          python3 tools/prepare-ios-pairing.py "$library"
+          python3 tools/prepare-paired-install.py "$library"
+
+          rustup target add aarch64-apple-ios
+          export IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET"
+          export CARGO_TARGET_DIR="$target_dir"
+          export CARGO_PROFILE_RELEASE_LTO="thin"
+          export CARGO_PROFILE_RELEASE_CODEGEN_UNITS="1"
+          export CARGO_PROFILE_RELEASE_STRIP="symbols"
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path)"
+
+          (cd "$library" && cargo build --locked --release -p idevice-ffi --target aarch64-apple-ios)
+
+          mkdir -p "$prebuilt"
+          cp "$target_dir/aarch64-apple-ios/release/libidevice_ffi.a" "$prebuilt/libidevice_ffi.a"
+          cp "$library/ffi/idevice.h" "$prebuilt/idevice.h"
+          test -s "$prebuilt/libidevice_ffi.a"
+          test -s "$prebuilt/idevice.h"
+
+      - name: Cache SwiftPM source packages
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/spm-source-packages
+          key: spm-v4-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-v4-
+
+      - name: Build optimized unsigned IPAWatch.app
+        shell: bash
+        run: |
+          set -euo pipefail
+          prebuilt="$RUNNER_TEMP/ipawatch-idevice-prebuilt"
+          build_dir="$RUNNER_TEMP/ipa-watch-build"
+          spm_dir="$RUNNER_TEMP/spm-source-packages"
+          archive="$prebuilt/libidevice_ffi.a"
+          header="$prebuilt/idevice.h"
+          test -s "$archive"
+          test -s "$header"
+
+          xcodebuild build             -project ios/IPAWatch.xcodeproj             -scheme IPAWatch             -configuration Release             -destination 'generic/platform=iOS'             -derivedDataPath "$build_dir"             -clonedSourcePackagesDirPath "$spm_dir"             -skipPackagePluginValidation             -skipMacroValidation             CODE_SIGNING_ALLOWED=NO             MARKETING_VERSION=1.4             CURRENT_PROJECT_VERSION=14             IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET"             SWIFT_COMPILATION_MODE=wholemodule             SWIFT_OPTIMIZATION_LEVEL=-O             GCC_OPTIMIZATION_LEVEL=s             LLVM_LTO=YES_THIN             DEAD_CODE_STRIPPING=YES             STRIP_INSTALLED_PRODUCT=YES             COPY_PHASE_STRIP=YES             STRIP_SWIFT_SYMBOLS=YES             DEBUG_INFORMATION_FORMAT=dwarf             ENABLE_DEBUG_DYLIB=NO             COMPILER_INDEX_STORE_ENABLE=NO             SWIFT_ACTIVE_COMPILATION_CONDITIONS='IPA_WATCH_DIRECT_SCAN IPA_WATCH_LOCAL_SIGNING IPA_WATCH_ONDEVICE_INSTALL IPA_WATCH_SAVED_INSTALL_TLS IPA_WATCH_WIDGET_SIGNING'             SWIFT_OBJC_BRIDGING_HEADER="$header"             OTHER_LDFLAGS="$archive -lresolv -framework Security -framework SystemConfiguration -framework CoreFoundation"
+
+          app="$build_dir/Build/Products/Release-iphoneos/IPAWatch.app"
+          test -x "$app/IPAWatch"
+          /usr/bin/lipo "$app/IPAWatch" -verify_arch arm64
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature/CodeResources"
+
+          mkdir -p dist/Payload
+          ditto --norsrc --noextattr "$app" dist/Payload/IPAWatch.app
+          find dist/Payload -name '.DS_Store' -delete
+          (cd dist && /usr/bin/zip -9 -q -r -X IPA-Watch-1.4-unsigned.ipa Payload)
+          /usr/bin/unzip -tq dist/IPA-Watch-1.4-unsigned.ipa
+          (cd dist && shasum -a 256 IPA-Watch-1.4-unsigned.ipa > SHA256SUMS.txt)
+          ls -lh dist/IPA-Watch-1.4-unsigned.ipa
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload unsigned IPA (direct single-file download, unzipped)
+        uses: actions/upload-artifact@v7
+        with:
+          name: IPA-Watch-1.4-unsigned.ipa
+          path: dist/IPA-Watch-1.4-unsigned.ipa
+          archive: false
+          if-no-files-found: error
+
+      - name: Upload SHA-256 checksum
+        uses: actions/upload-artifact@v7
+        with:
+          name: IPA-Watch-1.4-unsigned.ipa.sha256
+          path: dist/SHA256SUMS.txt
+          archive: false
+          if-no-files-found: error
