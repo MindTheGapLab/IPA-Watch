@@ -76,6 +76,23 @@ final class WidgetSigningPlanTests: XCTestCase {
         XCTAssertFalse(inconsistent.allows(app.bundleID, cert: cert, now: date))
     }
 
+    func testAutomaticPrimaryKeepsEligibleSelectionOrUsesOnlyMatchingSameTeamProfiles() throws {
+        let current = try profile("org.ipawatch.unrelated")
+        let exact = try profile(app.bundleID)
+        let wildcard = try profile("org.ipawatch.*")
+        let wrongTeam = try profile(app.bundleID, team: "WRNG123456")
+        let wrongCertificate = try profile(app.bundleID, cert: Data([0]))
+        let expired = try profile(app.bundleID, expire: true)
+        func choose(_ preferred: WidgetSigningPlan.Profile, _ saved: [WidgetSigningPlan.Profile]) throws -> String? {
+            try WidgetSigningPlan.selectPrimary(bundleID: app.bundleID, preferred: preferred,
+                                                saved: saved, certificate: cert, now: date)?.path
+        }
+        XCTAssertEqual(try choose(current, [wildcard, exact]), exact.path)
+        XCTAssertEqual(try choose(wildcard, [exact]), wildcard.path)
+        XCTAssertNil(try choose(current, [wrongTeam, wrongCertificate, expired]))
+        XCTAssertThrowsError(try choose(current, [exact, exact]))
+    }
+
     func testUnauthorizedGroupAndUnrecognizedLayoutAreDenied() throws {
         XCTAssertThrowsError(try select([profile(widget.bundleID, ["group.other"])]))
         let irregular = WidgetSigningPlan.Target(path: "Other/Fixture.appex", bundleID: widget.bundleID, originalEntitlements: [:])

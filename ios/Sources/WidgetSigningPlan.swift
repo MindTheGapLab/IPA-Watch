@@ -81,6 +81,21 @@ enum WidgetSigningPlan {
         }
     }
 
+    /// Prefer the explicit profile if it is eligible. Otherwise consult only saved
+    /// Apple-verified profiles in the same team and bound to the same signing identity.
+    static func selectPrimary(bundleID: String, preferred: Profile, saved: [Profile],
+                              certificate: Data, now: Date) throws -> Profile? {
+        if preferred.allows(bundleID, cert: certificate, now: now) { return preferred }
+        let eligible = saved
+            .filter { $0.team == preferred.team && $0.path != preferred.path }
+            .map { ($0, $0.matchRank(bundleID, cert: certificate, now: now)) }
+            .filter { $0.1 > 0 }
+        guard let highest = eligible.map({ $0.1 }).max() else { return nil }
+        let best = eligible.filter { $0.1 == highest }
+        guard best.count == 1 else { throw Failure.ambiguousProfile }
+        return best[0].0
+    }
+
     struct Selection {
         let target: Target
         let profile: Profile

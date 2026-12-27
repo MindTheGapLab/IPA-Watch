@@ -6,6 +6,7 @@ enum WidgetSigningError: Error {
     case layout
     case primaryProfileMismatch(String, WidgetSigningPlan.ProfileMismatch)
     case missingWidgetProfile(String)
+    case ambiguousProfile
     case invalidProfile
     case invalidIdentity
     case permissions(String)
@@ -60,11 +61,21 @@ enum WidgetSigningOperation {
         let widgets = try widgetPaths.sorted().map { try readTarget(app, path: $0) }
         guard let cert = Zsign.localP12Certificate(identity.path, password: password) else { throw WidgetSigningError.invalidIdentity }
         let now = Date()
-        let main = try loadProfile(primary)
-        if let reason = main.whyIncompatible(base.0.bundleID, cert: cert, now: now) {
-            throw WidgetSigningError.primaryProfileMismatch(base.0.bundleID, reason)
+        let selected = try loadProfile(primary)
+        let saved = try additional.map(loadProfile)
+        let main: WidgetSigningPlan.Profile
+        do {
+            guard let applicable = try WidgetSigningPlan.selectPrimary(
+                bundleID: base.0.bundleID, preferred: selected, saved: saved, certificate: cert, now: now
+            ) else {
+                let reason = selected.whyIncompatible(base.0.bundleID, cert: cert, now: now) ?? .bundleIdentifier
+                throw WidgetSigningError.primaryProfileMismatch(base.0.bundleID, reason)
+            }
+            main = applicable
+        } catch WidgetSigningPlan.Failure.ambiguousProfile {
+            throw WidgetSigningError.ambiguousProfile
         }
-        let more = try additional.map(loadProfile)
+        let more = saved.filter { $0.path != main.path }
         for widget in widgets {
             guard (more + [main]).contains(where: { $0.team == main.team && $0.allows(widget.0.bundleID, cert: cert, now: now) }) else {
                 throw WidgetSigningError.missingWidgetProfile(widget.0.bundleID)
@@ -74,6 +85,8 @@ enum WidgetSigningOperation {
         do {
             plan = try WidgetSigningPlan.match(root: base.0, widgets: widgets.map { $0.0 }, primary: main,
                                                extra: more, certificate: cert, now: now)
+        } catch WidgetSigningPlan.Failure.ambiguousProfile {
+            throw WidgetSigningError.ambiguousProfile
         } catch WidgetSigningPlan.Failure.unauthorizedEntitlement {
             throw WidgetSigningError.permissions(base.0.bundleID)
         }

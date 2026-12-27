@@ -596,13 +596,13 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_ONDEVICE_INSTALL
         if source == nil {
 #if IPA_WATCH_WIDGET_SIGNING
-            Section("Extension provisioning profiles") {
-                Button("Add extension profiles") { pickingInput = .widgetProfiles }
+            Section("App & extension profiles") {
+                Button("Add provisioning profiles") { pickingInput = .widgetProfiles }
                 if (try? WidgetProfileStore.paths().isEmpty) == false {
-                    Button("Remove saved extension profiles", role: .destructive) { confirmClearWidgets = true }
+                    Button("Remove saved profiles", role: .destructive) { confirmClearWidgets = true }
                 }
                 if let widgetMessage { Text(verbatim: widgetMessage).font(.footnote) }
-                Text("Choose profiles only when your current profile does not cover an extension. They stay on this iPhone.")
+                Text("Add profiles once for apps or extensions. Only matching, verified profiles are used. They stay on this iPhone.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
             .listRowBackground(rowBackdrop)
@@ -1078,10 +1078,12 @@ struct LocalSigningPage: View {
                         case .team:
                             status = "The main app provisioning profile has inconsistent signing team details."
                         case .bundleIdentifier:
-                            status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Choose its profile under Signing identity, not Extension provisioning profiles.")
+                            status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Add a matching profile under App & extension profiles.")
                         }
                     case .missingWidgetProfile(let id):
-                        status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ". Add it under Signing & Installation → Extension provisioning profiles.")
+                        status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ". Add it under Signing & Installation → App & extension profiles.")
+                    case .ambiguousProfile:
+                        status = "More than one saved profile matches. Check the saved profiles or choose the main profile explicitly."
                     case .invalidProfile:
                         status = "Could not verify the Apple provisioning profile."
                     case .invalidIdentity:
