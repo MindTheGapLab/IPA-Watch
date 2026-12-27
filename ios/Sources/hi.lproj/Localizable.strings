@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "पेयरिंग इंस्टॉलेशन की सेटिंग खोलें";
 
 "notification-update-available-format" = "अपडेट उपलब्ध है: %@";
+
+"whats-new-beta-signing-title" = "आसान साइनिंग और इंस्टॉलेशन (बीटा)";
+
+"whats-new-beta-signing-detail" = "स्पष्ट स्क्रीन, वैकल्पिक पेयरिंग इंस्टॉलेशन और अनज़िप करने के बाद 3 GB तक के IPA। कुछ एक्सटेंशन अभी समर्थित नहीं हैं।";
+
+"whats-new-beta-scan-title" = "तेज़ जाँच और बेहतर स्कैन";
+
+"whats-new-beta-scan-detail" = "जाँच फिर शुरू करें और ट्रैक न किए गए ऐप खोजें या फ़िल्टर करें।";
+
+"whats-new-beta-discover-title" = "ऐप खोजने के और तरीके";
+
+"whats-new-beta-discover-detail" = "विस्तृत श्रेणियाँ, ज़्यादा सुझाव और स्पष्ट अपडेट सूचनाएँ।";
+
+"whats-new-beta-appearance-title" = "बेहतर रूप और AI खोज";
+
+"whats-new-beta-appearance-detail" = "पूरी स्क्रीन के थीम और आसान AI एजेंट चयन।";

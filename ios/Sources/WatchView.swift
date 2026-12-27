@@ -595,14 +595,10 @@ struct WatchView: View {
             NavigationStack {
                 List {
                     Section {
-                        Label {
-                            Text(verbatim: WatchLanguage.text("whats-new-general-improvements"))
-                                .accessibilityIdentifier("ipa-watch-whats-new-general-improvements")
-                        } icon: {
-                            Image(systemName: "wrench.and.screwdriver")
-                                .foregroundStyle(themeAccent)
-                                .accessibilityHidden(true)
-                        }
+                        whatsNewRow("signing", icon: "signature")
+                        whatsNewRow("scan", icon: "magnifyingglass")
+                        whatsNewRow("discover", icon: "square.grid.2x2")
+                        whatsNewRow("appearance", icon: "sparkles")
                     } header: {
                         let version = appVersionDisplay
                         Text(verbatim: version.isEmpty

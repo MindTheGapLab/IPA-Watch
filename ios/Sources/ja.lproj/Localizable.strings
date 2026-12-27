@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "ペアリングによるインストール設定を開く";
 
 "notification-update-available-format" = "アップデートがあります：%@";
+
+"whats-new-beta-signing-title" = "署名とインストールを簡単に（ベータ）";
+
+"whats-new-beta-signing-detail" = "より明確な画面、任意のペアリングインストール、展開後3 GBまでのIPAに対応。一部の拡張機能は未対応です。";
+
+"whats-new-beta-scan-title" = "より高速な確認とスマートなスキャン";
+
+"whats-new-beta-scan-detail" = "確認を再開し、未追跡のアプリを検索・絞り込みできます。";
+
+"whats-new-beta-discover-title" = "アプリをさらに見つけやすく";
+
+"whats-new-beta-discover-detail" = "カテゴリと候補を拡充し、更新通知を明確にしました。";
+
+"whats-new-beta-appearance-title" = "外観とAI検索の改善";
+
+"whats-new-beta-appearance-detail" = "全画面テーマと、より簡単なAIエージェント選択。";

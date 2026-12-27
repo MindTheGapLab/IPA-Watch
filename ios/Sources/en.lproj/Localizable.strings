@@ -730,3 +730,19 @@
 "local-sign-insufficient-space" = "Not enough available storage to safely unpack and re-sign this IPA (IPA-04).";
 
 "notification-update-available-format" = "Update available: %@";
+
+"whats-new-beta-signing-title" = "Simpler signing and installation (Beta)";
+
+"whats-new-beta-signing-detail" = "A clearer signing screen, optional paired installation, and support for IPAs up to 3 GB after extraction. Some extensions still require support.";
+
+"whats-new-beta-scan-title" = "Faster checks and smarter scanning";
+
+"whats-new-beta-scan-detail" = "Check All resumes more smoothly, and device scans include search and a filter for untracked apps.";
+
+"whats-new-beta-discover-title" = "More ways to discover apps";
+
+"whats-new-beta-discover-detail" = "Expanded app categories, more suggestions, and clearer update notifications.";
+
+"whats-new-beta-appearance-title" = "Improved appearance and AI search";
+
+"whats-new-beta-appearance-detail" = "Full-screen themes and an easier AI-agent selector.";

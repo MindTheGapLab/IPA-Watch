@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "Abrir ajustes de instalación emparejada";
 
 "notification-update-available-format" = "Actualización disponible: %@";
+
+"whats-new-beta-signing-title" = "Firma e instalación más sencillas (beta)";
+
+"whats-new-beta-signing-detail" = "Interfaz más clara, instalación emparejada opcional e IPA de hasta 3 GB descomprimido. Algunas extensiones aún no son compatibles.";
+
+"whats-new-beta-scan-title" = "Comprobaciones más rápidas y escaneo inteligente";
+
+"whats-new-beta-scan-detail" = "Reanuda las comprobaciones y busca o filtra apps no seguidas.";
+
+"whats-new-beta-discover-title" = "Más formas de descubrir apps";
+
+"whats-new-beta-discover-detail" = "Categorías ampliadas, más sugerencias y avisos de actualización más claros.";
+
+"whats-new-beta-appearance-title" = "Mejor apariencia y búsqueda con IA";
+
+"whats-new-beta-appearance-detail" = "Temas a pantalla completa y selección más sencilla de agente de IA.";

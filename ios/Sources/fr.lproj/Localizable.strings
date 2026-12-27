@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "Ouvrir les réglages d’installation par jumelage";
 
 "notification-update-available-format" = "Mise à jour disponible : %@";
+
+"whats-new-beta-signing-title" = "Signature et installation simplifiées (bêta)";
+
+"whats-new-beta-signing-detail" = "Interface plus claire, jumelage facultatif et fichiers IPA jusqu’à 3 Go décompressés. Certaines extensions restent non prises en charge.";
+
+"whats-new-beta-scan-title" = "Vérifications plus rapides et analyse améliorée";
+
+"whats-new-beta-scan-detail" = "Reprenez les vérifications et recherchez ou filtrez les apps non suivies.";
+
+"whats-new-beta-discover-title" = "Plus de façons de découvrir des apps";
+
+"whats-new-beta-discover-detail" = "Catégories enrichies, davantage de suggestions et notifications de mise à jour plus claires.";
+
+"whats-new-beta-appearance-title" = "Apparence et recherche IA améliorées";
+
+"whats-new-beta-appearance-detail" = "Thèmes plein écran et sélection simplifiée de l’agent IA.";

@@ -733,3 +733,19 @@
 "local-sign-insufficient-space" = "المساحة المتاحة لا تكفي لفك وتوقيع ملف IPA بأمان (IPA-04).";
 
 "notification-update-available-format" = "يتوفر تحديث: %@";
+
+"whats-new-beta-signing-title" = "توقيع وتثبيت أسهل (بيتا)";
+
+"whats-new-beta-signing-detail" = "واجهة أوضح للتوقيع وتثبيت اختياري بالاقتران ودعم ملفات IPA حتى 3 GB بعد فك الضغط. بعض الإضافات غير مدعومة بعد.";
+
+"whats-new-beta-scan-title" = "فحص أسرع ومسح أذكى";
+
+"whats-new-beta-scan-detail" = "استئناف الفحص الشامل بسلاسة أكبر والبحث في التطبيقات المثبتة وفرز غير المتابَعة.";
+
+"whats-new-beta-discover-title" = "طرق أكثر لاكتشاف التطبيقات";
+
+"whats-new-beta-discover-detail" = "أقسام موسّعة واقتراحات أكثر وتنبيهات تحديث أوضح.";
+
+"whats-new-beta-appearance-title" = "مظهر وبحث ذكي محسّنان";
+
+"whats-new-beta-appearance-detail" = "ثيمات تملأ الشاشة وخيار أسهل لاختيار وكيل الذكاء الاصطناعي.";

@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "Einstellungen für gekoppelte Installation öffnen";
 
 "notification-update-available-format" = "Update verfügbar: %@";
+
+"whats-new-beta-signing-title" = "Einfacheres Signieren und Installieren (Beta)";
+
+"whats-new-beta-signing-detail" = "Übersichtlichere Oberfläche, optionale Kopplung und entpackte IPAs bis zu 3 GB. Einige Erweiterungen werden noch nicht unterstützt.";
+
+"whats-new-beta-scan-title" = "Schnellere Prüfungen und intelligente Suche";
+
+"whats-new-beta-scan-detail" = "Prüfungen fortsetzen sowie nicht verfolgte Apps suchen und filtern.";
+
+"whats-new-beta-discover-title" = "Mehr Möglichkeiten, Apps zu entdecken";
+
+"whats-new-beta-discover-detail" = "Erweiterte Kategorien, mehr Vorschläge und klarere Update-Hinweise.";
+
+"whats-new-beta-appearance-title" = "Verbessertes Design und KI-Suche";
+
+"whats-new-beta-appearance-detail" = "Vollbild-Designs und einfachere Auswahl des KI-Agenten.";

@@ -438,3 +438,19 @@
 "local-paired-open-settings" = "پیئرنگ انسٹالیشن کی ترتیبات کھولیں";
 
 "notification-update-available-format" = "اپ ڈیٹ دستیاب ہے: %@";
+
+"whats-new-beta-signing-title" = "آسان سائننگ اور انسٹالیشن (بیٹا)";
+
+"whats-new-beta-signing-detail" = "واضح اسکرین، اختیاری پیئرنگ انسٹالیشن اور ان زپ کرنے کے بعد 3 GB تک کی IPA فائلیں۔ کچھ ایکسٹینشنز ابھی معاونت یافتہ نہیں۔";
+
+"whats-new-beta-scan-title" = "تیز تر جانچ اور بہتر اسکین";
+
+"whats-new-beta-scan-detail" = "جانچ دوبارہ شروع کریں اور ایسی ایپس تلاش یا فلٹر کریں جنہیں ٹریک نہیں کیا گیا۔";
+
+"whats-new-beta-discover-title" = "ایپس دریافت کرنے کے مزید طریقے";
+
+"whats-new-beta-discover-detail" = "وسیع زمرے، مزید تجاویز اور واضح اپ ڈیٹ اطلاعات۔";
+
+"whats-new-beta-appearance-title" = "بہتر شکل اور AI تلاش";
+
+"whats-new-beta-appearance-detail" = "فل اسکرین تھیمز اور آسان AI ایجنٹ انتخاب۔";
