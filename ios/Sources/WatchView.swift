@@ -1711,6 +1711,12 @@ struct WatchView: View {
     }
 
     private let suggestedCatalogIcons = [
+        "Pelican": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/41/24/a6/4124a689-dae1-8305-8788-cb34cf0ee0ca/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/512x512bb.jpg",
+        "MyRadar": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/7c/b8/13/7cb8134d-9c51-1c4a-c6d7-1fb52de54e3b/MyRadarIOS-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+        "Brave": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/76/65/8e/76658e02-770b-e49a-bf53-a2e4ad37fc0b/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+        "Pocket Casts": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/df/d9/71/dfd971cb-277f-90e7-e255-a13ef9e448f3/AppIcon-0-0-1x_U007epad-0-1-0-0-sRGB-0-85-220.png/512x512bb.jpg",
+        "Waze": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/e3/47/c5/e347c531-78b2-1933-7a21-eef3dc85da25/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+        "WireGuard": "https://is1-ssl.mzstatic.com/image/thumb/Purple116/v4/18/dd/92/18dd9277-aed3-f744-453f-0a9cb9c66f0e/AppIcon-1x_U007emarketing-0-7-0-85-220.png/512x512bb.jpg",
         "AltLoad": "https://raw.githubusercontent.com/mirazbakis/AltLoad/main/docs/assets/logo.png",
         "Carlizu": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/45/a3/5e/45a35e58-0746-9f01-31d4-f1bf5c7b801d/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
         "CastCar": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/77/1a/f5/771af519-85d7-7ff0-cce0-367696f81be8/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg",
@@ -1740,6 +1746,8 @@ struct WatchView: View {
         "ytkace": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.google.ios.youtube-5b4570509eae.png"
     ]
 
+    private let suggestedBundledIcons = ["Harbor": "HarborSuggestedIcon", "MovieBoxPro": "MovieBoxProSuggestedIcon", "Minis": "MinisSuggestedIcon", "KeyReach": "KeyReachSuggestedIcon"]
+
     private func suggestedIcon(name: String, bundleID: String, source: String) -> some View {
         let repo = repository(source) ?? ""
         let iconApp = store.apps.first { item in
@@ -1747,9 +1755,8 @@ struct WatchView: View {
                 (!bundleID.isEmpty && item.bundleId?.lowercased() == bundleID.lowercased() ||
                  !repo.isEmpty && item.repo == repo)
         }
-        let bundledIcons = ["Harbor": "HarborSuggestedIcon", "MovieBoxPro": "MovieBoxProSuggestedIcon", "Minis": "MinisSuggestedIcon", "KeyReach": "KeyReachSuggestedIcon"]
         let inlineIcon = iconApp?.iconData.flatMap { UIImage(data: $0) }
-            ?? bundledIcons[name].flatMap { UIImage(named: $0) }
+            ?? suggestedBundledIcons[name].flatMap { UIImage(named: $0) }
         let iconURL = suggestedCatalogIcons[name].flatMap { publicURL($0) }
             ?? iconApp?.displayIconURL ?? TrackedApp(repo: repo, installed: "", latest: nil).displayIconURL
         let accent = themeAccent
@@ -1866,7 +1873,7 @@ struct WatchView: View {
         let (name, bundle, address) = suggestedApps[index]
         let url = publicURL(address) ?? (name == "Minis" ? publicURL("https://openminis.app/") : nil)
         let repo = url?.host == "github.com" ? repository(address) : nil
-        let iconData = name == "KeyReach" ? UIImage(named: "KeyReachSuggestedIcon")?.pngData() : nil
+        let iconData = suggestedBundledIcons[name].flatMap { UIImage(named: $0)?.pngData() }
         let existing = store.apps.first { app in
             (repo != nil && app.repo.caseInsensitiveCompare(repo ?? "") == .orderedSame) ||
             (url != nil && app.sourceURL == url && app.catalogVariant == sourceVariant(bundle, name))

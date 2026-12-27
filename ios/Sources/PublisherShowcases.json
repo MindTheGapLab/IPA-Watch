@@ -635,7 +635,12 @@
     "features": [
       "Dashboard widgets and vehicle information"
     ],
-    "screenshots": []
+    "screenshots": [
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/86/9d/71/869d71d9-e1a4-feba-0010-a557be018cd3/6.7__1.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/0f/d8/18/0fd818b5-9a09-9bd0-47ee-5e35970b799a/6.7__2.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/29/eb/b1/29ebb121-a3a1-48f7-23a9-2794f331cc5d/6.7__3.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/b4/39/68/b43968ea-0a8d-ad5f-4422-46164abba313/6.7__4.png/320x480bb.jpg"
+    ]
   },
   {
     "name": "MyRadar",
@@ -645,7 +650,12 @@
     "features": [
       "Weather radar and route awareness"
     ],
-    "screenshots": []
+    "screenshots": [
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/0b/4c/81/0b4c811a-f14f-0c8c-74bc-46246dd173c3/1_iphone6Plus_1.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/1d/97/82/1d97820c-77d3-5c02-740b-8e879de8427e/2_iphone6Plus_2.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/d9/45/d3/d945d3cf-fd9b-b860-79b6-537e9eb89994/3_iphone6Plus_3.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/89/99/af/8999afc4-0f8f-8136-e17f-e2dafcaade97/4_iphone6Plus_4.jpg/392x696bb.jpg"
+    ]
   },
   {
     "name": "Brave",
@@ -655,7 +665,12 @@
     "features": [
       "Listen to saved audio while driving"
     ],
-    "screenshots": []
+    "screenshots": [
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/4f/24/d0/4f24d006-1ef9-8a0a-0148-eb1e75d1ecb3/iPhone_8_-_Screen_1_-_Portrait.png/392x696bb.png",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/b3/fe/cb/b3fecbb9-876a-a6ca-caab-4c6b427a7fea/iPhone_8_-_Screen_2_-_Portrait.png/392x696bb.png",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/1d/65/fc/1d65fc92-edd2-4c9d-de1f-07df7a1b61a2/iPhone_8_-_Screen_3_-_Portrait.png/392x696bb.png",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/29/06/05/29060532-1831-f99a-b7dc-ea5388ebd9af/iPhone_8_-_Screen_5_-_Portrait.png/392x696bb.png"
+    ]
   },
   {
     "name": "Pocket Casts",
@@ -665,7 +680,12 @@
     "features": [
       "Play podcasts and manage a listening queue"
     ],
-    "screenshots": []
+    "screenshots": [
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/2b/fd/b7/2bfdb71c-4ac6-175d-0904-36de9e1570ab/1.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/40/1b/4f/401b4faa-3404-d98f-b7c1-0ee69b72b51c/2.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/33/fe/89/33fe89b7-f892-5057-b28e-54c121217d8d/3.png/320x480bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/2a/a9/79/2aa97982-902e-0870-07b2-cd2af6b500a5/4.png/320x480bb.jpg"
+    ]
   },
   {
     "name": "Waze",
@@ -675,6 +695,11 @@
     "features": [
       "Turn-by-turn directions and traffic conditions"
     ],
-    "screenshots": []
+    "screenshots": [
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/65/54/e5/6554e54a-854b-8270-2d6d-ca73cb449412/98def561-b8fc-4650-8946-15239d81a878_Usecase_01.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/81/df/ed/81dfedae-d72e-a25d-24e7-2f43b64ab618/cf7d60dc-7f33-474b-ab60-bd3b9ff24dc0_Usecase_02.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/c7/04/84/c70484a3-4301-f9cf-9716-a95e0ac6bc8a/ff02c3c6-aaf3-439e-98e2-328fd053fe98_Usecase_03.jpg/392x696bb.jpg",
+      "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource221/v4/ff/8d/20/ff8d2076-abdd-5705-23de-129db40b0532/63513f6f-9f7e-41bd-837a-60446b30594d_Usecase_08.jpg/392x696bb.jpg"
+    ]
   }
 ]
