@@ -695,3 +695,9 @@
 "local-sign-profile-id-wildcard" = "لا يحتوي البروفايل على معرّف محدد واحد. أدخل معرّفًا مسموحًا.";
 "local-sign-profile-id-invalid" = "تعذر التحقق من معرّف البروفايل.";
 "theme-ronin" = "رونين";
+
+"theme-download-original" = "تنزيل الثيم الأصلي";
+"theme-downloading-original" = "جارٍ تنزيل الثيم الأصلي…";
+"theme-original-ready" = "تم تنزيل الثيم الأصلي";
+"theme-original-download-failed" = "تعذّر التنزيل أو التحقق؛ حاول مرة ثانية.";
+"theme-original-source" = "العمل الأصلي · معرض TendieMaker";

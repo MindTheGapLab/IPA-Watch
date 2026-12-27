@@ -692,3 +692,9 @@
 "local-sign-profile-id-wildcard" = "This profile has no single explicit Bundle ID. Enter an authorized Bundle ID.";
 "local-sign-profile-id-invalid" = "Could not verify the profile's Bundle ID.";
 "theme-ronin" = "Ronin";
+
+"theme-download-original" = "Download original theme";
+"theme-downloading-original" = "Downloading original theme…";
+"theme-original-ready" = "Original theme downloaded";
+"theme-original-download-failed" = "Download or verification failed. Try again.";
+"theme-original-source" = "Original artwork · TendieMaker Gallery";

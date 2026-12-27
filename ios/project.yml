@@ -42,7 +42,12 @@ targets:
     type: bundle.unit-test
     platform: iOS
     sources:
-      - Tests
+      - path: Tests
+        excludes: [OriginalThemeFixtures]
+      - path: Tests/OriginalThemeFixtures/Fogata.tendies
+        buildPhase: resources
+      - path: Tests/OriginalThemeFixtures/Ronin.tendies
+        buildPhase: resources
       - path: ../tests/fixtures/release-channels.json
         buildPhase: resources
       - path: ../tests/fixtures/sample.ipa
