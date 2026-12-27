@@ -763,3 +763,5 @@
 "local-sign-separate-profiles" = "Separate matching extension profiles";
 "local-sign-separate-profiles-help" = "Optional: use a separate matching profile for each extension. Standard signing uses one verified selected profile.";
 "local-sign-standard-profile-note" = "Standard signing uses the selected profile for the app and its extensions. Capabilities depend on the profile; iOS verifies installation.";
+
+"local-install-diag-dns-unavailable" = "Signed. The local installation hostname could not be resolved after retrying (DNS-03).";

@@ -1590,7 +1590,7 @@ struct LocalSigningPage: View {
                         try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
                         let diagnostic = LocalInstallDiagnostics.key(for: error)
                         status = LocalizedStringKey(diagnostic)
-                        offerPairedInstall = diagnostic == "local-install-diag-dns"
+                        offerPairedInstall = diagnostic == "local-install-diag-dns" || diagnostic == "local-install-diag-dns-unavailable"
                     }
 #else
                     if let delivery = SigningInstallHandoff.configured {

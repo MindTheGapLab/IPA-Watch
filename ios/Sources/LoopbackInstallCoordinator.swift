@@ -13,6 +13,7 @@ enum LocalInstallDiagnostics {
         if let failure = error as? LoopbackInstallListener.Failure {
             switch failure {
             case .notLoopback: return "local-install-diag-dns"
+            case .dnsUnavailable: return "local-install-diag-dns-unavailable"
             case .badIdentity: return "local-install-diag-identity"
             case .notReady, .unavailable: return "local-install-diag-listener"
             case .badTrust: return "local-install-diag-probe"
@@ -129,16 +130,17 @@ final class LoopbackInstallCoordinator: ObservableObject {
 
     func start(signedIPA: URL, expectedBundleID: String?) async throws -> URL {
         finish()
-        let prepared: (host: String, identity: SecIdentity, intermediates: [SecCertificate])
+        typealias InstallIdentity = (host: String, identity: SecIdentity, intermediates: [SecCertificate])
+        var candidates: [InstallIdentity] = []
 #if IPA_WATCH_SAVED_INSTALL_TLS
-        if let saved = try? Self.savedInstallIdentity() {
-            prepared = saved
-        } else {
-            prepared = try Self.manualIdentity()
-        }
-#else
-        prepared = try Self.manualIdentity()
+        if let saved = try? Self.savedInstallIdentity() { candidates.append(saved) }
 #endif
+        do {
+            let manual = try Self.manualIdentity()
+            if !candidates.contains(where: { $0.host == manual.0 }) { candidates.append(manual) }
+        } catch {
+            guard !candidates.isEmpty else { throw error }
+        }
         let info = try Self.readInfo(signedIPA)
         guard let bundle = info["CFBundleIdentifier"] as? String,
               expectedBundleID.map({ $0 == bundle }) ?? true,
@@ -146,21 +148,38 @@ final class LoopbackInstallCoordinator: ObservableObject {
               let fallback = info["CFBundleName"] as? String ?? info["CFBundleExecutable"] as? String
         else { throw LocalInstallManifest.Invalid.metadata }
         let title = info["CFBundleDisplayName"] as? String ?? fallback
-        let live = try LoopbackInstallListener(host: prepared.host, identity: prepared.identity, intermediates: prepared.intermediates,
-                                               signedIPA: signedIPA, bundleID: bundle, version: version, title: title)
-        listener = live
         outputDirectory = signedIPA.deletingLastPathComponent()
         background = UIApplication.shared.beginBackgroundTask(withName: "Local IPA Install") { [weak self] in
             Task { @MainActor in self?.finish() }
         }
         do {
-            let url = try await live.prepare()
-            cleanup = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(180))
-                guard !Task.isCancelled else { return }
-                self?.finish()
+            var lastFailure: Error = LoopbackInstallListener.Failure.unavailable
+            for prepared in candidates {
+                try Task.checkCancellation()
+                do {
+                    let live = try LoopbackInstallListener(host: prepared.host, identity: prepared.identity,
+                        intermediates: prepared.intermediates, signedIPA: signedIPA,
+                        bundleID: bundle, version: version, title: title)
+                    listener = live
+                    let url = try await live.prepare()
+                    try Task.checkCancellation()
+                    // Only the first successfully preflighted route is returned
+                    // to the caller. No duplicate system installation request.
+                    cleanup = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(180))
+                        guard !Task.isCancelled else { return }
+                        self?.finish()
+                    }
+                    return url
+                } catch {
+                    listener?.stop()
+                    listener = nil
+                    if error is CancellationError { throw error }
+                    if let failure = error as? LoopbackInstallListener.Failure, case .badFile = failure { throw error }
+                    lastFailure = error
+                }
             }
-            return url
+            throw lastFailure
         } catch {
             finish()
             throw error

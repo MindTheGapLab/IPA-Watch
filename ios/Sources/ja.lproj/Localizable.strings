@@ -471,3 +471,5 @@
 "local-sign-separate-profiles" = "拡張機能ごとの一致するプロファイル";
 "local-sign-separate-profiles-help" = "任意：拡張機能ごとの一致するプロファイルを使います。標準署名は検証済みの1つのプロファイルを使います。";
 "local-sign-standard-profile-note" = "標準署名はアプリと拡張機能に選択したプロファイルを使用します。機能はプロファイルに依存し、iOSがインストールを検証します。";
+
+"local-install-diag-dns-unavailable" = "署名済み。再試行してもローカルインストールのホスト名を解決できませんでした (DNS-03)。";

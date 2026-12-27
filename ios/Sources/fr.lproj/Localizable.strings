@@ -471,3 +471,5 @@
 "local-sign-separate-profiles" = "Profils distincts pour les extensions";
 "local-sign-separate-profiles-help" = "Facultatif : utilisez un profil correspondant pour chaque extension. La signature standard utilise un profil vérifié.";
 "local-sign-standard-profile-note" = "La signature standard utilise le profil sélectionné pour l’app et ses extensions. Les capacités dépendent du profil ; iOS vérifie l’installation.";
+
+"local-install-diag-dns-unavailable" = "Signé. Le nom d’hôte local n’a pas pu être résolu après plusieurs tentatives (DNS-03).";

@@ -471,3 +471,5 @@
 "local-sign-separate-profiles" = "확장 프로그램별 일치 프로파일";
 "local-sign-separate-profiles-help" = "선택 사항: 확장 프로그램마다 일치하는 프로파일을 사용합니다. 표준 서명은 검증된 프로파일 하나를 사용합니다.";
 "local-sign-standard-profile-note" = "표준 서명은 앱과 확장 프로그램에 선택한 프로파일을 사용합니다. 기능은 프로파일에 따라 달라지며 iOS가 설치를 확인합니다.";
+
+"local-install-diag-dns-unavailable" = "서명되었습니다. 재시도 후에도 로컬 설치 호스트 이름을 확인할 수 없습니다 (DNS-03).";

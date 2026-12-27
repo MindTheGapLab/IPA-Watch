@@ -4,11 +4,45 @@ import Foundation
 import Network
 import Security
 
+// DNS remains a strict prerequisite for the operating system's HTTPS request.
+enum LocalInstallDNS {
+    enum Outcome: Equatable { case local, unavailable, nonLoopback }
+
+    static func classify(_ addresses: [[UInt8]]) -> Outcome {
+        guard !addresses.isEmpty else { return .unavailable }
+        let loopback: [UInt8] = [127, 0, 0, 1]
+        let mapped: [UInt8] = Array(repeating: 0, count: 10) + [255, 255] + loopback
+        return addresses.allSatisfy { $0 == loopback || $0 == mapped } ? .local : .nonLoopback
+    }
+
+    static func resolve(_ hostname: String) -> Outcome {
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(hostname, nil, nil, &result) == 0, let first = result else { return .unavailable }
+        defer { freeaddrinfo(first) }
+        var node: UnsafeMutablePointer<addrinfo>? = first
+        var addresses = [[UInt8]]()
+        while let current = node {
+            guard let address = current.pointee.ai_addr else { return .nonLoopback }
+            switch current.pointee.ai_family {
+            case AF_INET where Int(current.pointee.ai_addrlen) >= MemoryLayout<sockaddr_in>.size:
+                let value = address.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr }
+                addresses.append(withUnsafeBytes(of: value) { Array($0) })
+            case AF_INET6 where Int(current.pointee.ai_addrlen) >= MemoryLayout<sockaddr_in6>.size:
+                let value = address.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_addr }
+                addresses.append(withUnsafeBytes(of: value) { Array($0) })
+            default: return .nonLoopback
+            }
+            node = current.pointee.ai_next
+        }
+        return classify(addresses)
+    }
+}
+
 /// Private, short-lived loopback server. The owner must provision a normal
 /// system-trusted TLS identity for the DNS name. This type never uploads files,
 /// bundles a key, alters device trust, or accepts a non-loopback DNS answer.
 final class LoopbackInstallListener: @unchecked Sendable {
-    enum Failure: Error { case notLoopback, badIdentity, notReady, unavailable, badTrust, badFile }
+    enum Failure: Error { case notLoopback, dnsUnavailable, badIdentity, notReady, unavailable, badTrust, badFile }
     private let queue = DispatchQueue(label: "org.ipawatch.install-loopback")
     private let listener: NWListener
     private let host: String
@@ -57,29 +91,23 @@ final class LoopbackInstallListener: @unchecked Sendable {
         return Int(info.st_size)
     }
 
-    private static func isLoopbackOnly(_ hostname: String) -> Bool {
-        var result: UnsafeMutablePointer<addrinfo>?
-        guard getaddrinfo(hostname, nil, nil, &result) == 0, let first = result else { return false }
-        defer { freeaddrinfo(first) }
-        var node: UnsafeMutablePointer<addrinfo>? = first
-        var sawLocal = false
-        while let current = node {
-            guard current.pointee.ai_family == AF_INET, let addr = current.pointee.ai_addr,
-                  Int(current.pointee.ai_addrlen) >= MemoryLayout<sockaddr_in>.size else { return false }
-            let value = addr.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee.sin_addr.s_addr }
-            guard UInt32(bigEndian: value) == 0x7f000001 else { return false }
-            sawLocal = true
-            node = current.pointee.ai_next
-        }
-        return sawLocal
-    }
-
     /// Retain the instance from a foreground coordinator until iOS has read the package.
     /// The probe uses system certificate validation and contains no IPA or credentials.
     func prepare() async throws -> URL {
         let checkedHost = host
-        guard await Task.detached(priority: .utility, operation: { Self.isLoopbackOnly(checkedHost) }).value
-        else { throw Failure.notLoopback }
+        // A transient unavailable resolver can happen immediately after
+        // changing networks. A non-loopback answer never receives a retry.
+        var outcome = LocalInstallDNS.Outcome.unavailable
+        for attempt in 0..<3 {
+            try Task.checkCancellation()
+            outcome = await Task.detached(priority: .utility) { LocalInstallDNS.resolve(checkedHost) }.value
+            guard outcome == .unavailable, attempt < 2 else { break }
+            try await Task.sleep(for: .milliseconds(attempt == 0 ? 500 : 1000))
+        }
+        try Task.checkCancellation()
+        guard outcome == .local else {
+            throw outcome == .unavailable ? Failure.dnsUnavailable : Failure.notLoopback
+        }
         let route = try await withCheckedThrowingContinuation { (c: CheckedContinuation<LocalInstallManifest, Error>) in
             queue.async {
                 guard !self.stopped, self.listener.state == .setup else { c.resume(throwing: Failure.notReady); return }
