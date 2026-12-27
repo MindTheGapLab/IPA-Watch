@@ -8,6 +8,52 @@ import ZIPFoundation
 
 private let validationHost = "ipawatch-local-test.dynv6.net"
 
+enum LocalInstallDiagnostics {
+    static func key(for error: Error) -> String {
+        if let failure = error as? LoopbackInstallListener.Failure {
+            switch failure {
+            case .notLoopback: return "local-install-diag-dns"
+            case .badIdentity: return "local-install-diag-identity"
+            case .notReady, .unavailable: return "local-install-diag-listener"
+            case .badTrust: return "local-install-diag-probe"
+            case .badFile: return "local-install-diag-file"
+            }
+        }
+        if let failure = error as? LoopbackTLSIdentity.Failure {
+            switch failure {
+            case .keychain, .key, .mismatchedKey, .unavailable: return "local-install-diag-identity"
+            case .invalidChain, .untrusted: return "local-install-diag-trust"
+            }
+        }
+        if let failure = error as? LocalInstallManifest.Invalid {
+            switch failure {
+            case .host: return "local-install-diag-host"
+            case .asset, .metadata: return "local-install-diag-metadata"
+            }
+        }
+        if let failure = error as? URLError {
+            switch failure.code {
+            case .cannotFindHost, .dnsLookupFailed: return "local-install-diag-dns"
+            case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateUntrusted,
+                 .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid,
+                 .clientCertificateRejected, .clientCertificateRequired: return "local-install-diag-trust"
+            case .cannotConnectToHost, .timedOut, .networkConnectionLost, .notConnectedToInternet:
+                return "local-install-diag-connect"
+            default: return "local-install-diag-probe"
+            }
+        }
+        if error is DecodingError { return "local-install-diag-chain" }
+        if let failure = error as? CocoaError {
+            switch failure.code {
+            case .fileNoSuchFile, .fileReadNoSuchFile: return "local-install-diag-chain"
+            case .fileReadNoPermission, .fileWriteNoPermission: return "local-install-diag-file"
+            default: break
+            }
+        }
+        return "local-install-diag-other"
+    }
+}
+
 @MainActor
 final class LoopbackInstallCoordinator: ObservableObject {
     static let shared = LoopbackInstallCoordinator()

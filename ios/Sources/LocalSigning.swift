@@ -1044,7 +1044,7 @@ struct LocalSigningPage: View {
                         }
                     } catch {
                         try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
-                        status = "local-install-loopback-failed"
+                        status = LocalizedStringKey(LocalInstallDiagnostics.key(for: error))
                     }
 #else
                     if let delivery = SigningInstallHandoff.configured {

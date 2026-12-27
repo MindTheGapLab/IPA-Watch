@@ -659,3 +659,15 @@
 "local-install-enrollment" = "إعداد التثبيت المحلي";
 "local-install-setup-needed" = "جهّز شهادة الاتصال من الإعدادات أول. ما انرفع أي ملف.";
 "local-install-loopback-failed" = "ما قدرنا نبدأ التثبيت المحلي. خل التطبيق مفتوح وتأكد من شهادة الاتصال والعنوان.";
+
+"local-install-diag-dns" = "تم التوقيع. اسم الاتصال المحلي لا يشير حصراً للعنوان المحلي (DNS-01).";
+"local-install-diag-identity" = "تم التوقيع. تعذر تحميل هوية اتصال HTTPS المحلية (TLS-01).";
+"local-install-diag-trust" = "تم التوقيع. تعذر التحقق من شهادة HTTPS المحلية (TLS-02).";
+"local-install-diag-listener" = "تم التوقيع. تعذر تشغيل خادم التثبيت المحلي (SRV-01).";
+"local-install-diag-probe" = "تم التوقيع. فشل اختبار جاهزية الاتصال المحلي (HTTPS-01).";
+"local-install-diag-file" = "تم التوقيع. تعذر قراءة الحزمة المحلية أو تجاوزت الحجم المدعوم (IPA-01).";
+"local-install-diag-host" = "تم التوقيع. اسم الاتصال المحلي غير صالح (DNS-02).";
+"local-install-diag-metadata" = "تم التوقيع. تعذر التحقق من بيانات التطبيق لملف التثبيت (IPA-02).";
+"local-install-diag-connect" = "تم التوقيع. تعذر الاتصال بخادم HTTPS المحلي أو انتهت المهلة (HTTPS-02).";
+"local-install-diag-chain" = "تم التوقيع. ملف الإعداد المحلي المطلوب غير موجود أو غير صالح (TLS-03).";
+"local-install-diag-other" = "تم التوقيع. تعذر تجهيز التثبيت المحلي (LOCAL-01).";

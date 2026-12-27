@@ -656,3 +656,15 @@
 "local-install-enrollment" = "Set up local installation";
 "local-install-setup-needed" = "Set up the HTTPS certificate from Settings first. No file was uploaded.";
 "local-install-loopback-failed" = "Local install could not start. Keep the app open and verify the local certificate and DNS.";
+
+"local-install-diag-dns" = "Signed. Local hostname did not resolve exclusively to 127.0.0.1 (DNS-01).";
+"local-install-diag-identity" = "Signed. The device’s local HTTPS identity could not be loaded (TLS-01).";
+"local-install-diag-trust" = "Signed. iOS could not validate the local HTTPS certificate (TLS-02).";
+"local-install-diag-listener" = "Signed. Local installation server could not start (SRV-01).";
+"local-install-diag-probe" = "Signed. The local HTTPS readiness check failed (HTTPS-01).";
+"local-install-diag-file" = "Signed. The local package is inaccessible or outside the supported size (IPA-01).";
+"local-install-diag-host" = "Signed. Local installation hostname is invalid (DNS-02).";
+"local-install-diag-metadata" = "Signed. App metadata could not be validated for the install manifest (IPA-02).";
+"local-install-diag-connect" = "Signed. The local HTTPS connection failed or timed out (HTTPS-02).";
+"local-install-diag-chain" = "Signed. A required local installation file is missing or invalid (TLS-03).";
+"local-install-diag-other" = "Signed. Local installation preparation failed (LOCAL-01).";
