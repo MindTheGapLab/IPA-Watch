@@ -1983,7 +1983,27 @@ XCTAssertEqual(info.label.lowercased(), "app info")
         XCTAssertEqual(upToDate.label, "Up to date: 2")
         XCTAssertFalse(app.buttons["ipa-watch-check-build-unverified"].exists)
         let first = app.buttons["ipa-watch-showcase-tracked-ipa-watch-fixture/resume-1"]
-        reveal(first, in: app)
+        // A full swipe can skip the first app after removing the radar.
+        // Move in short, controlled increments and correct direction when
+        // the real accessibility element is above the visible viewport.
+        let viewport = app.frame
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.43))
+        let lower = app.coordinate(withNormalizedOffset: CGVector(dx: 0.50, dy: 0.70))
+        for attempt in 0..<16 {
+            if first.waitForExistence(timeout: 1) && first.isHittable { break }
+            let frame = first.exists ? first.frame : .zero
+            let scrollBack = frame.height > 0
+                ? frame.midY < viewport.midY
+                : attempt >= 8
+            if scrollBack {
+                upper.press(forDuration: 0.08, thenDragTo: lower,
+                            withVelocity: .slow, thenHoldForDuration: 0.12)
+            } else {
+                lower.press(forDuration: 0.08, thenDragTo: upper,
+                            withVelocity: .slow, thenHoldForDuration: 0.12)
+            }
+        }
+        XCTAssertTrue(first.exists && first.isHittable, "Could not reach Resume 1 after short bidirectional scrolls")
         XCTAssertEqual(first.label, "Resume 1")
         first.tap()
         let title = app.staticTexts["ipa-watch-showcase-title"]
