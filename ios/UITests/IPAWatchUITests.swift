@@ -2,6 +2,28 @@ import XCTest
 import UIKit
 
 final class IPAWatchUITests: XCTestCase {
+    func testAnimatedTabsRetainNavigationAndSelection() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        for (language, theme) in [("en", "lighthouse"), ("ar", "system")] {
+            app.launchArguments = ["-AppleLanguages", "(\(language))", "-ipa-watch-language", language,
+                                   "-ipa-watch-theme", theme, "-ipa-watch-periodic", "NO",
+                                   "-ipa-watch-notifications", "NO"]
+            app.launch()
+            for name in ["apps", "updates", "add", "settings", "settings", "apps"] {
+                let tab = app.descendants(matching: .any)["ipa-watch-\(name)-tab"].firstMatch
+                XCTAssertTrue(tab.waitForExistence(timeout: 10), name)
+                tab.tap()
+                let selected = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
+                    (object as? XCUIElement)?.isSelected == true
+                }, object: tab)
+                XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, name)
+                XCTAssertEqual(app.state, .runningForeground)
+            }
+            app.terminate()
+        }
+    }
+
     func testReleaseColdLaunchWithGlassAndClassic() {
         continueAfterFailure = false
         let app = XCUIApplication()

@@ -334,6 +334,8 @@ struct WatchView: View {
     @State private var openCatalogs: Set<String> = []
     @State private var localCatalogExpanded = false
     @State private var page = Page.apps
+    @State private var tabMotionTarget: Page?
+    @State private var tabMotionEvent = 0
     @State private var repo = ""
     @State private var installed = ""
     @State private var channel: ReleaseChannel = .stable
@@ -897,9 +899,12 @@ struct WatchView: View {
                             count: Int = 0) -> some View {
         Button {
             page = target
+            tabMotionTarget = target
+            tabMotionEvent &+= 1
         } label: {
             VStack(spacing: 4) {
-                Group {
+                WatchTabMicroMotion(motion: tabMotion(for: target),
+                                    event: page == target && tabMotionTarget == target ? tabMotionEvent : nil) {
                     if theme == .system {
                         macDockIcon(target, selected: page == target)
                     } else {
@@ -943,6 +948,15 @@ struct WatchView: View {
         .accessibilityIdentifier(identifier)
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(page == target ? [.isSelected] : [])
+    }
+
+    private func tabMotion(for target: Page) -> WatchTabMotion {
+        switch target {
+        case .apps: return .home
+        case .updates: return .updates
+        case .add: return .add
+        case .settings: return .settings
+        }
     }
 
     private func macDockIcon(_ target: Page, selected: Bool) -> some View {
