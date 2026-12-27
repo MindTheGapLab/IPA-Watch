@@ -271,7 +271,7 @@ struct WatchView: View {
                 : Color(red: 0.76, green: 0.90, blue: 0.96)
         }
         if theme == .lighthouse { return lighthouseAccentChoice.color }
-        if theme == .neonOrbit { return Color(red: 0.57, green: 0.88, blue: 0.98) }
+        if theme == .neonOrbit { return Color(red: 0.34, green: 0.96, blue: 0.75) }
         if theme == .firelight { return Color(red: 1.0, green: 0.68, blue: 0.36) }
         if theme == .ronin { return Color(red: 0.98, green: 0.47, blue: 0.50) }
         if isSnowDay { return Color(red: 0.06, green: 0.28, blue: 0.47) }
@@ -290,6 +290,17 @@ struct WatchView: View {
         return legacyAuroraEnabled ? .aurora : .system
     }
 
+    // The persisted neonOrbit identifier is intentionally retained to migrate
+    // older preferences to the new original I_C_U artwork.
+    private var originalThemePack: OriginalTendiePack? {
+        switch theme {
+        case .neonOrbit: return .icu
+        case .firelight: return .fogata
+        case .ronin: return .ronin
+        default: return nil
+        }
+    }
+
     @ViewBuilder
     private var themeBackground: some View {
         switch theme {
@@ -303,7 +314,7 @@ struct WatchView: View {
         // UIKit-backed NavigationStack can occlude the parent. Project the exact
         // same window-aligned crop into that screen, never scale relative to the page.
         case .glass: glassPageBackdrop
-        case .neonOrbit: NeonOrbitBackground(checking: store.checkingAll || manualCheckStarted != nil)
+        case .neonOrbit: OriginalTendieBackdrop(pack: .icu, assets: originalThemeAssets, checking: store.checkingAll || manualCheckStarted != nil)
         case .firelight: OriginalTendieBackdrop(pack: .fogata, assets: originalThemeAssets, checking: store.checkingAll || manualCheckStarted != nil)
         case .ronin: OriginalTendieBackdrop(pack: .ronin, assets: originalThemeAssets, checking: store.checkingAll || manualCheckStarted != nil)
         }
@@ -476,12 +487,10 @@ struct WatchView: View {
         .background {
             if theme == .lighthouse {
                 LighthouseBackground(stillOnly: true)
-            } else if theme == .firelight || theme == .ronin {
-                OriginalTendieBackdrop(pack: theme == .firelight ? .fogata : .ronin,
+            } else if let pack = originalThemePack {
+                OriginalTendieBackdrop(pack: pack,
                     assets: originalThemeAssets, checking: store.checkingAll || manualCheckStarted != nil,
                     drivesPlayback: true)
-            } else if theme == .neonOrbit {
-                Color.black.ignoresSafeArea() // The active page owns the single animated surface.
             } else if theme == .glass {
                 glassBackdrop
             } else if theme == .snow && reduceTransparency {
@@ -1149,7 +1158,7 @@ struct WatchView: View {
                 .padding(.vertical, 10)
                 .background {
                     if theme == .glass { glassSurface(Rectangle(), highlight: 0.035) }
-                    else if theme == .firelight || theme == .ronin {
+                    else if originalThemePack != nil {
                         Color.black.opacity(0.22).ignoresSafeArea(edges: .top)
                     }
                 }
@@ -2147,7 +2156,7 @@ struct WatchView: View {
             (.lighthouse, "theme-lighthouse", "light.beacon.max"),
             (.snow, "theme-snow", "snowflake"),
             (.aurora, "palette-aurora", "sparkles"),
-            (.neonOrbit, "theme-neon-orbit", "circle.dashed"),
+            (.neonOrbit, "theme-icu", "eye"),
             (.firelight, "theme-firelight", "flame.fill"),
             (.ronin, "theme-ronin", "moon.haze.fill")
         ]
@@ -2233,12 +2242,9 @@ struct WatchView: View {
             // A filled List row behind the selector would hide the scene even
             // if the capsule and expanding panel themselves are translucent.
             settingsThemeRow.listRowBackground(Color.clear)
-            if theme == .firelight || theme == .ronin {
-                let pack: OriginalTendiePack = theme == .firelight ? .fogata : .ronin
-                if OriginalTendieDisk.bundledFolder(pack) == nil {
-                    OriginalThemeDownloadRow(pack: pack, assets: originalThemeAssets)
-                        .listRowBackground(settingsRowBackdrop)
-                }
+            if let pack = originalThemePack, OriginalTendieDisk.bundledFolder(pack) == nil {
+                OriginalThemeDownloadRow(pack: pack, assets: originalThemeAssets)
+                    .listRowBackground(settingsRowBackdrop)
             }
             if theme == .aurora {
                 auroraColorRow.listRowBackground(settingsRowBackdrop)
@@ -2520,7 +2526,7 @@ struct WatchView: View {
             glassSurface(Rectangle(), highlight: 0.035)
         } else if reduceTransparency {
             isSnowDay ? navigationBarBackground : palette.bar
-        } else if theme == .firelight || theme == .ronin {
+        } else if originalThemePack != nil {
             Color.black.opacity(0.27)
         } else {
             Color.clear
@@ -5749,54 +5755,6 @@ extension AuroraPalette {
 // Original procedural artwork: two slowly orbiting light trails on an OLED-black background.
 // No video, image decoding, blur filters, networking or background GPU updates.
 // Original procedural ember-and-flame artwork. No external wallpaper assets or video.
-private struct NeonOrbitBackground: View {
-    let checking: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.scenePhase) private var scenePhase
-
-    var body: some View {
-        ZStack {
-            Color.black
-            if !reduceTransparency {
-                TimelineView(.animation(minimumInterval: checking ? 1.0 / 15.0 : 1.0 / 24.0,
-                                        paused: reduceMotion || scenePhase != .active)) { timeline in
-                    // Keep the same time-based position even when lowering frame rate during a check.
-                    let phase = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
-                        .truncatingRemainder(dividingBy: 24.0) * 360.0 / 24.0
-                    Canvas { context, size in
-                        let radius = min(size.width, size.height) * 0.32
-                        let center = CGPoint(x: size.width * 0.52, y: size.height * 0.48)
-                        let orbit = CGRect(x: center.x - radius, y: center.y - radius,
-                                           width: radius * 2, height: radius * 2)
-                        let cyan = Color(red: 0.20, green: 0.79, blue: 0.95)
-                        let violet = Color(red: 0.74, green: 0.34, blue: 0.88)
-                        context.stroke(Path(ellipseIn: orbit), with: .color(cyan.opacity(0.085)), lineWidth: 0.7)
-                        let trails: [(CGFloat, Double, Double, Color)] = [
-                            (radius, phase - 62, 112, cyan),
-                            (radius * 0.965, -phase + 132, 89, violet)
-                        ]
-                        for (r, start, span, color) in trails {
-                            var path = Path()
-                            path.addArc(center: center, radius: r, startAngle: .degrees(start),
-                                        endAngle: .degrees(start + span), clockwise: false)
-                            context.stroke(path, with: .color(color.opacity(0.035)),
-                                           style: StrokeStyle(lineWidth: 12, lineCap: .round))
-                            context.stroke(path, with: .color(color.opacity(0.085)),
-                                           style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                            context.stroke(path, with: .color(color.opacity(0.46)),
-                                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                        }
-                    }
-                }
-            }
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-}
-
 private struct AuroraBackground: View {
     let palette: AuroraPalette
 

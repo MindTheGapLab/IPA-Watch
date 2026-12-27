@@ -6,14 +6,28 @@ import ZIPFoundation
 
 // The developer's public download is opt-in. Nothing from their artwork is embedded in our app.
 enum OriginalTendiePack: String, CaseIterable, Sendable {
-    case fogata = "Fogata", ronin = "Ronin"
+    case fogata = "Fogata", ronin = "Ronin", icu = "I_C_U"
     var frameCount: Int { self == .fogata ? 122 : 400 }
-    var duration: Double { self == .fogata ? 5.067655429002428 : 18.33333318763309 }
-    var sizeText: String { self == .fogata ? "23.3 MB" : "47.9 MB" }
+    var duration: Double {
+        switch self {
+        case .fogata: return 5.067655429002428
+        case .ronin: return 18.33333318763309
+        case .icu: return 20.0
+        }
+    }
+    var sizeText: String {
+        switch self {
+        case .fogata: return "23.3 MB"
+        case .ronin: return "47.9 MB"
+        case .icu: return "28.9 MB"
+        }
+    }
     var sha256: String {
-        self == .fogata
-        ? "ee44e673de0178170f6ef98653fa2d6193f554f240e41f89a9fea88b0c8568bd"
-        : "8017f2d5e0d528cee83d8b6e2138836b0cf07260fcf52fb4bf9afe20c715bfa5"
+        switch self {
+        case .fogata: return "ee44e673de0178170f6ef98653fa2d6193f554f240e41f89a9fea88b0c8568bd"
+        case .ronin: return "8017f2d5e0d528cee83d8b6e2138836b0cf07260fcf52fb4bf9afe20c715bfa5"
+        case .icu: return "51ab9ba74dc69fc609a988eb938a6e849e8b43bdfdea05cc5dcbcd110631530e"
+        }
     }
     var downloadURL: URL {
         URL(string: "https://github.com/mikevillarroel/tendiemaker/releases/download/tendies-pack-v4/\(rawValue).tendies")!

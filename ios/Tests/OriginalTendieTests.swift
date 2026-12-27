@@ -7,9 +7,13 @@ final class OriginalTendieTests: XCTestCase {
         let ron = OriginalTendiePack.ronin
         XCTAssertEqual(fog.frameCount, 122)
         XCTAssertEqual(ron.frameCount, 400)
+        let icu = OriginalTendiePack.icu
+        XCTAssertEqual(icu.frameCount, 400)
+        XCTAssertEqual(icu.duration, 20.0, accuracy: 0.000001)
+        XCTAssertEqual(icu.downloadURL.lastPathComponent, "I_C_U.tendies")
         XCTAssertEqual(fog.duration, 5.067655429002428, accuracy: 0.000001)
         XCTAssertEqual(ron.duration, 18.33333318763309, accuracy: 0.000001)
-        for pack in [fog, ron] {
+        for pack in [fog, ron, icu] {
             XCTAssertEqual(pack.frameIndex(at: 0), 0)
             XCTAssertEqual(pack.frameIndex(at: pack.duration * 0.5), pack.frameCount / 2)
             XCTAssertEqual(pack.frameIndex(at: pack.duration - pack.cadence / 2), pack.frameCount - 1)
