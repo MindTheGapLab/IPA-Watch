@@ -244,6 +244,7 @@ struct WatchView: View {
         case .snow: .snow
         case .lighthouse: .lighthouse
         case .glass: .cyan
+        case .neonOrbit: .black
         case .system, .aurora: auroraPalette
         }
     }
@@ -269,6 +270,7 @@ struct WatchView: View {
                 : Color(red: 0.76, green: 0.90, blue: 0.96)
         }
         if theme == .lighthouse { return lighthouseAccentChoice.color }
+        if theme == .neonOrbit { return Color(red: 0.57, green: 0.88, blue: 0.98) }
         if isSnowDay { return Color(red: 0.06, green: 0.28, blue: 0.47) }
         return usesCustomTheme ? palette.accent : .accentColor
     }
@@ -298,6 +300,7 @@ struct WatchView: View {
         // UIKit-backed NavigationStack can occlude the parent. Project the exact
         // same window-aligned crop into that screen, never scale relative to the page.
         case .glass: glassPageBackdrop
+        case .neonOrbit: NeonOrbitBackground(checking: store.checkingAll || manualCheckStarted != nil)
         }
     }
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -466,6 +469,8 @@ struct WatchView: View {
         .background {
             if theme == .lighthouse {
                 LighthouseBackground(stillOnly: true)
+            } else if theme == .neonOrbit {
+                Color.black.ignoresSafeArea() // The active page owns the single animated surface.
             } else if theme == .glass {
                 glassBackdrop
             } else if theme == .snow && reduceTransparency {
@@ -2129,7 +2134,8 @@ struct WatchView: View {
             (.snow, "theme-snow", "snowflake"),
             (.aurora, "palette-aurora", "sparkles"),
             (.glass, "theme-glass", "photo"),
-            (.system, "theme-system", "gearshape")
+            (.system, "theme-system", "gearshape"),
+            (.neonOrbit, "theme-neon-orbit", "circle.dashed")
         ]
         let options: [WatchLiquidChoice] = choices.map { value, title, icon in
             WatchLiquidChoice(id: value.rawValue, title: Text(title), icon: icon, selected: theme == value) {
@@ -5652,6 +5658,56 @@ extension AuroraPalette {
         case .lighthouse: return Color(red: 0.03, green: 0.055, blue: 0.09)
         default: return Color(red: 0.06, green: 0.08, blue: 0.15)
         }
+    }
+}
+
+// Original procedural artwork: two slowly orbiting light trails on an OLED-black background.
+// No video, image decoding, blur filters, networking or background GPU updates.
+private struct NeonOrbitBackground: View {
+    let checking: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.scenePhase) private var scenePhase
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if !reduceTransparency {
+                TimelineView(.animation(minimumInterval: checking ? 1.0 / 15.0 : 1.0 / 24.0,
+                                        paused: reduceMotion || scenePhase != .active)) { timeline in
+                    // Keep the same time-based position even when lowering frame rate during a check.
+                    let phase = reduceMotion ? 0.0 : timeline.date.timeIntervalSinceReferenceDate
+                        .truncatingRemainder(dividingBy: 24.0) * 360.0 / 24.0
+                    Canvas { context, size in
+                        let radius = min(size.width, size.height) * 0.32
+                        let center = CGPoint(x: size.width * 0.52, y: size.height * 0.48)
+                        let orbit = CGRect(x: center.x - radius, y: center.y - radius,
+                                           width: radius * 2, height: radius * 2)
+                        let cyan = Color(red: 0.20, green: 0.79, blue: 0.95)
+                        let violet = Color(red: 0.74, green: 0.34, blue: 0.88)
+                        context.stroke(Path(ellipseIn: orbit), with: .color(cyan.opacity(0.085)), lineWidth: 0.7)
+                        let trails: [(CGFloat, Double, Double, Color)] = [
+                            (radius, phase - 62, 112, cyan),
+                            (radius * 0.965, -phase + 132, 89, violet)
+                        ]
+                        for (r, start, span, color) in trails {
+                            var path = Path()
+                            path.addArc(center: center, radius: r, startAngle: .degrees(start),
+                                        endAngle: .degrees(start + span), clockwise: false)
+                            context.stroke(path, with: .color(color.opacity(0.035)),
+                                           style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                            context.stroke(path, with: .color(color.opacity(0.085)),
+                                           style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                            context.stroke(path, with: .color(color.opacity(0.46)),
+                                           style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+                        }
+                    }
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

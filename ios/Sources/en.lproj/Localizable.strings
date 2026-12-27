@@ -676,3 +676,4 @@
 "local-sign-ui-source-bundle" = "Bundle ID from source";
 "local-sign-ui-info-on-sign" = "Package is checked during signing.";
 "local-sign-ui-no-package" = "Import an IPA first.";
+"theme-neon-orbit" = "Neon Orbit";

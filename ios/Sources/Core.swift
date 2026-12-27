@@ -582,7 +582,7 @@ private func compareVersionParts(_ left: VersionParts?, _ right: VersionParts?,
 // MARK: - Shared Theme Types
 
 enum WatchTheme: String, CaseIterable, Hashable {
-    case system, aurora, snow, lighthouse, glass
+    case system, aurora, snow, lighthouse, glass, neonOrbit
 }
 
 enum AuroraPalette: String, CaseIterable {

@@ -679,3 +679,4 @@
 "local-sign-ui-source-bundle" = "معرّف التطبيق من المصدر";
 "local-sign-ui-info-on-sign" = "يتم فحص الملف أثناء التوقيع.";
 "local-sign-ui-no-package" = "استورد ملف IPA أولاً.";
+"theme-neon-orbit" = "مدار النيون";

@@ -207,7 +207,7 @@ final class IPAWatchUITests: XCTestCase {
         themes.tap()
         let accent = app.buttons["ipa-watch-liquid-value-gold"]
         XCTAssertTrue(accent.waitForExistence(timeout: 7))
-        let names = ["lighthouse", "snow", "aurora", "glass", "system"]
+        let names = ["lighthouse", "snow", "aurora", "glass", "system", "neonOrbit"]
         let options = names.map { app.descendants(matching: .any)["ipa-watch-liquid-theme-" + $0].firstMatch }
         for (id, option) in zip(names, options) { XCTAssertTrue(option.waitForExistence(timeout: 4), id) }
         for index in 1..<options.count {

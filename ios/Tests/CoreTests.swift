@@ -224,7 +224,8 @@ final class CoreTests: XCTestCase {
     func testWatchThemeIncludesLighthouse() {
         let themes = WatchTheme.allCases
         XCTAssertTrue(themes.contains(.lighthouse), "WatchTheme should include lighthouse case")
-        XCTAssertEqual(themes, [.system, .aurora, .snow, .lighthouse, .glass])
+        XCTAssertEqual(themes, [.system, .aurora, .snow, .lighthouse, .glass, .neonOrbit])
+        XCTAssertEqual(WatchTheme.neonOrbit.rawValue, "neonOrbit")
         XCTAssertEqual(WatchTheme.lighthouse.rawValue, "lighthouse")
     }
 
@@ -238,6 +239,7 @@ final class CoreTests: XCTestCase {
 
     func testGlassIsAStandalonePersistedTheme() {
         XCTAssertEqual(WatchView.resolveTheme(selection: "glass", legacyAuroraEnabled: true), .glass)
+        XCTAssertEqual(WatchView.resolveTheme(selection: "neonOrbit", legacyAuroraEnabled: true), .neonOrbit)
         XCTAssertEqual(WatchView.resolveTheme(selection: "lighthouse", legacyAuroraEnabled: false), .lighthouse)
         XCTAssertEqual(WatchView.resolveTheme(selection: "", legacyAuroraEnabled: true), .aurora)
     }
