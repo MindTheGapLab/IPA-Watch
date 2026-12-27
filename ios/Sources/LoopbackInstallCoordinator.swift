@@ -18,20 +18,31 @@ final class LoopbackInstallCoordinator: ObservableObject {
 
     private init() {}
 
-#if IPA_WATCH_AUTOMATIC_TLS
-    static let automatic: AutomaticTLSOperation? = {
-        guard let origin = Bundle.main.object(forInfoDictionaryKey: "IPAWatchEnrollmentOrigin") as? String,
-              let zone = Bundle.main.object(forInfoDictionaryKey: "IPAWatchEnrollmentZone") as? String,
-              let url = URL(string: origin),
-              let client = try? AutomaticTLSClient(service: url, zone: zone),
-              let directory = try? chainLocation().deletingLastPathComponent() else { return nil }
-        return AutomaticTLSOperation(client: client, chainFile:
-            directory.appendingPathComponent("automatic-install-public-chain.json"))
-    }()
+#if IPA_WATCH_SAVED_INSTALL_TLS
+    // Retain only the already-issued, locally stored identity; no enrollment.
+    static var automaticReady: Bool { (try? savedInstallIdentity()) != nil }
 
-    static var automaticReady: Bool {
-        guard let operation = automatic else { return false }
-        return (try? operation.installedIdentity()) != nil
+    private struct SavedInstallChain: Decodable {
+        let host: String
+        let chain: [Data]
+    }
+
+    static func savedInstallIdentity() throws -> (host: String, identity: SecIdentity, intermediates: [SecCertificate])? {
+        let url = try chainLocation().deletingLastPathComponent()
+            .appendingPathComponent("automatic-install-public-chain.json")
+        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+        let metadata = try url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+        guard metadata.isRegularFile == true, let length = metadata.fileSize,
+              (1...180_000).contains(length) else { return nil }
+        let ready = try JSONDecoder().decode(SavedInstallChain.self, from: Data(contentsOf: url))
+        let suffix = ".ipawatch-stg.dynv6.net"
+        let label = ready.host.dropLast(suffix.count)
+        guard ready.host.hasSuffix(suffix), label.utf8.count == 32,
+              label.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }),
+              let leaf = ready.chain.first,
+              AutomaticCertificateName.matches(leaf, hostname: ready.host) else { return nil }
+        let (identity, intermediates) = try LoopbackTLSIdentity(host: ready.host).validateAndInstall(chain: ready.chain)
+        return (ready.host, identity, intermediates)
     }
 #endif
 
@@ -47,7 +58,7 @@ final class LoopbackInstallCoordinator: ObservableObject {
     }
 
     static var hasChain: Bool {
-#if IPA_WATCH_AUTOMATIC_TLS
+#if IPA_WATCH_SAVED_INSTALL_TLS
         if automaticReady { return true }
 #endif
         guard let file = try? chainLocation() else { return false }
@@ -73,9 +84,9 @@ final class LoopbackInstallCoordinator: ObservableObject {
     func start(signedIPA: URL, expectedBundleID: String?) async throws -> URL {
         finish()
         let prepared: (host: String, identity: SecIdentity, intermediates: [SecCertificate])
-#if IPA_WATCH_AUTOMATIC_TLS
-        if let operation = Self.automatic, let automatic = try? operation.installedIdentity() {
-            prepared = automatic
+#if IPA_WATCH_SAVED_INSTALL_TLS
+        if let saved = try? Self.savedInstallIdentity() {
+            prepared = saved
         } else {
             prepared = try Self.manualIdentity()
         }
@@ -152,39 +163,13 @@ struct LocalInstallEnrollmentControls: View {
     @State private var typedChain = ""
     @State private var showPaste = false
     @State private var status: String?
-#if IPA_WATCH_AUTOMATIC_TLS
-    @State private var pilotGrant = ""
-    @State private var requesting = false
     @State private var manual = false
-#endif
+
     var body: some View {
-#if IPA_WATCH_AUTOMATIC_TLS
-        if let operation = LoopbackInstallCoordinator.automatic {
-            if LoopbackInstallCoordinator.automaticReady {
-                Text("Automatic local installation is ready.")
-            } else {
-                SecureField("Private test invitation", text: $pilotGrant)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button(requesting ? "Setting up…" : "Set up local installation") {
-                    guard !requesting else { return }
-                    let grant = pilotGrant.trimmingCharacters(in: .whitespacesAndNewlines)
-                    pilotGrant = ""
-                    requesting = true
-                    Task { @MainActor in
-                        defer { requesting = false }
-                        do {
-                            _ = try await operation.enroll(admission: grant.isEmpty ? nil : grant)
-                            status = "Automatic local installation is ready."
-                        } catch {
-                            status = "Automatic setup did not finish. Your existing installation setup was not changed."
-                        }
-                    }
-                }
-                .disabled(requesting)
-            }
-            if let status { Text(status).font(.footnote) }
-            DisclosureGroup("Existing manual setup", isExpanded: $manual) { manualControls }
+#if IPA_WATCH_SAVED_INSTALL_TLS
+        if LoopbackInstallCoordinator.automaticReady {
+            Text("Local installation is ready.")
+            DisclosureGroup("Manual setup", isExpanded: $manual) { manualControls }
         } else {
             manualControls
         }

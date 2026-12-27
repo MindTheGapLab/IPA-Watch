@@ -1,4 +1,4 @@
-#if os(iOS) && IPA_WATCH_AUTOMATIC_TLS
+#if os(iOS) && IPA_WATCH_SAVED_INSTALL_TLS
 import Foundation
 import XCTest
 @testable import IPAWatch

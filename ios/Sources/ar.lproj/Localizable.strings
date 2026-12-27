@@ -586,12 +586,12 @@
 "local-sign-authorization" = "عندي إذن بتوقيع هالتطبيق";
 "local-sign-privacy" = "الشهادة وكلمة مرورها تبقى على جهازك. IPA Watch ما يحفظهم.";
 "local-sign-export" = "وقّع وجهّز للتصدير";
-"local-sign-install-note" = "التجريبي يصدّر الملف الموقّع وما يثبّته. iOS يتحقق من الشهادة وملف التزويد.";
+"local-sign-install-note" = "IPA Watch يصدّر الملف الموقّع وما يثبّته. iOS يتحقق من الشهادة وملف التزويد.";
 "local-sign-save" = "شارك أو احفظ ملف IPA الموقّع";
 "local-sign-ready" = "الملف الموقّع جاهز للتصدير.";
 "local-sign-invalid-archive" = "اختر ملف IPA صالح ويطابق هالتطبيق.";
 "local-sign-invalid-identity" = "تأكد من ملفات الشهادة والتزويد.";
-"local-sign-unsupported" = "التجريبي ما يدعم إضافات التطبيقات أو التطبيقات المتداخلة أو حزم App Store.";
+"local-sign-unsupported" = "IPA Watch ما يدعم إضافات التطبيقات أو التطبيقات المتداخلة أو حزم App Store.";
 "local-sign-failed" = "وقف التوقيع بسبب خطأ غير متوقع.";
 "local-sign-workspace-failed" = "ما قدرنا نفتح ملفات التوقيع المؤقتة (SW01).";
 "local-sign-engine-setup-failed" = "ما قدرنا نجهّز شهادة التوقيع أو ملف التهيئة (SS01).";
@@ -608,7 +608,7 @@
 "local-sign-signing" = "جارٍ التوقيع على هالآيفون…";
 "local-sign-source-failed" = "ما قدرنا ننزّل ملف IPA من مصدر هالتطبيق.";
 
-"local-sign-workspace" = "التوقيع والتثبيت";
+"local-sign-workspace" = "التوقيع والتثبيت (بيتا)";
 "local-sign-open-source" = "وقّع هالتطبيق";
 "local-sign-package-section" = "ملف التطبيق";
 "local-sign-identity-section" = "شهادة التوقيع";
@@ -651,8 +651,8 @@
 "private-install-source-description" = "الصق دعوة هالإصدار وفعّل الإذن تحت. تقدر تنزّل الـIPA بدون تثبيت إذا تبي.";
 "private-install-source-consent" = "التطبيق الموقّع اللي وافقت عليه بس يروح لكمبيوترك مؤقتاً. الآيفون يتحقق من البروفايل قبل التثبيت.";
 "private-install-source-mismatch" = "الدعوة انتهت أو ما تطابق هالتطبيق والإصدار. اطلب دعوة جديدة أو نزّل الـIPA.";
-"local-sign-app-extension" = "هالتطبيق فيه إضافة مثل الويدجت، والتجريبي ما يقدر يوقّع الإضافات.";
-"local-sign-nested-app" = "هالتطبيق فيه تطبيق مرفق داخله، والتجريبي ما يقدر يوقّعه.";
+"local-sign-app-extension" = "هالتطبيق فيه إضافة مثل الويدجت، وIPA Watch ما يقدر يوقّع الإضافات.";
+"local-sign-nested-app" = "هالتطبيق فيه تطبيق مرفق داخله، وIPA Watch ما يقدر يوقّعه.";
 "local-sign-app-store-package" = "حزم App Store المحمية غير مدعومة.";
 "private-install-invite-required" = "التثبيت يحتاج الرابط الخاص لهالملف بالضبط. ما انرفع أي ملف.";
 "local-sign-install-unavailable" = "التثبيت مو مهيّأ. ما راح يثبت شي.";

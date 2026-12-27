@@ -583,12 +583,12 @@
 "local-sign-authorization" = "I have permission to sign this app";
 "local-sign-privacy" = "Your signing identity and password stay on this device. They are not saved by IPA Watch.";
 "local-sign-export" = "Sign and prepare export";
-"local-sign-install-note" = "This beta exports the signed file. It does not install it. iOS still checks your certificate and provisioning profile.";
+"local-sign-install-note" = "IPA Watch exports the signed file. It does not install it. iOS still checks your certificate and provisioning profile.";
 "local-sign-save" = "Share or save signed IPA";
 "local-sign-ready" = "Signed IPA ready to export.";
 "local-sign-invalid-archive" = "Choose a supported IPA that matches this app.";
 "local-sign-invalid-identity" = "Check the .p12 and .mobileprovision files.";
-"local-sign-unsupported" = "This beta does not support app extensions, nested apps, or App Store packages.";
+"local-sign-unsupported" = "IPA Watch does not support app extensions, nested apps, or App Store packages.";
 "local-sign-failed" = "An unexpected error stopped the signing process.";
 "local-sign-workspace-failed" = "Could not access the temporary signing files (SW01).";
 "local-sign-engine-setup-failed" = "Could not prepare the signing identity or provisioning profile (SS01).";
@@ -605,7 +605,7 @@
 "local-sign-signing" = "Signing on this iPhone…";
 "local-sign-source-failed" = "Could not download the IPA from this app’s source.";
 
-"local-sign-workspace" = "Signing & Installation";
+"local-sign-workspace" = "Signing & Installation (Beta)";
 "local-sign-open-source" = "Sign this app";
 "local-sign-package-section" = "App package";
 "local-sign-identity-section" = "Signing identity";
@@ -648,8 +648,8 @@
 "private-install-source-description" = "Paste the private invite for this exact release, enable permission below, then use your saved identity. Downloading without installing is still available.";
 "private-install-source-consent" = "Only this approved signed app goes to your computer temporarily. iOS still checks the provisioning profile before installing.";
 "private-install-source-mismatch" = "The invite did not match this app and release, or expired. Get a new invite or use Download IPA.";
-"local-sign-app-extension" = "This app contains an extension, such as a widget. This beta cannot sign its extensions.";
-"local-sign-nested-app" = "This app contains a nested app. This beta cannot sign nested apps.";
+"local-sign-app-extension" = "This app contains an extension, such as a widget. IPA Watch cannot sign its extensions.";
+"local-sign-nested-app" = "This app contains a nested app. IPA Watch cannot sign nested apps.";
 "local-sign-app-store-package" = "App Store-protected packages are not supported.";
 "private-install-invite-required" = "Installation needs the private link for this exact IPA. No file was uploaded.";
 "local-sign-install-unavailable" = "Installation is not configured. Nothing will be installed.";
