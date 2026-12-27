@@ -59,7 +59,7 @@ final class IPAUserFilesTests: XCTestCase {
         XCTAssertNil(IPAUserFiles.temporaryWorkspace(containing: saved, prefix: "IPAWatchSigned-", temporaryRoot: isolated))
         IPAUserFiles.removeTemporaryWorkspace(containing: saved, prefix: "IPAWatchSigned-")
         XCTAssertTrue(files.containsRegularIPA(saved))
-        let temp = isolated.appendingPathComponent("IPAWatchSigned-" + UUID().uuidString)
+        let temp = isolated.appendingPathComponent("IPAWatchSigned-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
         let temporary = try fixture(temp)
         XCTAssertEqual(IPAUserFiles.temporaryWorkspace(containing: temporary, prefix: "IPAWatchSigned-", temporaryRoot: isolated), temp)
