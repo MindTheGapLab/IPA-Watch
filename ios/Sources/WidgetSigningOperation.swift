@@ -4,7 +4,7 @@ import Zsign
 
 enum WidgetSigningError: Error {
     case layout
-    case primaryProfileMismatch(String, WidgetSigningPlan.ProfileMismatch)
+    case primaryProfileMismatch(String, WidgetSigningPlan.ProfileMismatch, String, Int)
     case missingWidgetProfile(String)
     case ambiguousProfile
     case invalidProfile
@@ -69,7 +69,7 @@ enum WidgetSigningOperation {
                 bundleID: base.0.bundleID, preferred: selected, saved: saved, certificate: cert, now: now
             ) else {
                 let reason = selected.whyIncompatible(base.0.bundleID, cert: cert, now: now) ?? .bundleIdentifier
-                throw WidgetSigningError.primaryProfileMismatch(base.0.bundleID, reason)
+                throw WidgetSigningError.primaryProfileMismatch(base.0.bundleID, reason, selected.diagnosticScope, saved.count)
             }
             main = applicable
         } catch WidgetSigningPlan.Failure.ambiguousProfile {

@@ -66,6 +66,18 @@ enum WidgetSigningPlan {
             return identifierRank(bundleID)
         }
 
+        // Local diagnostic only; does not participate in authorization decisions.
+        var diagnosticScope: String {
+            guard let identifier = permissions["application-identifier"] as? String,
+                  identifier.hasPrefix(prefixes[0] + ".") else { return "unavailable" }
+            let scope = String(identifier.dropFirst(prefixes[0].count + 1))
+            guard !scope.isEmpty, scope.utf8.count <= 255,
+                  scope.utf8.allSatisfy({ (65...90).contains($0) || (97...122).contains($0) ||
+                    (48...57).contains($0) || $0 == 45 || $0 == 46 || $0 == 42 })
+            else { return "unavailable" }
+            return scope
+        }
+
         private func identifierRank(_ bundleID: String) -> Int {
             guard let identifier = permissions["application-identifier"] as? String else { return 0 }
             let target = exactIdentifier(bundleID)

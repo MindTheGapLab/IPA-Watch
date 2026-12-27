@@ -93,6 +93,17 @@ final class WidgetSigningPlanTests: XCTestCase {
         XCTAssertThrowsError(try choose(current, [exact, exact]))
     }
 
+    func testDiagnosticScopeDoesNotExposeTeamOrAlterAuthorization() throws {
+        let exact = try profile(app.bundleID)
+        let wildcard = try profile("*")
+        let unrelated = try profile("org.other.app")
+        XCTAssertEqual(exact.diagnosticScope, app.bundleID)
+        XCTAssertEqual(wildcard.diagnosticScope, "*")
+        XCTAssertEqual(unrelated.diagnosticScope, "org.other.app")
+        XCTAssertFalse(unrelated.allows(app.bundleID, cert: cert, now: date))
+        XCTAssertTrue(wildcard.allows(app.bundleID, cert: cert, now: date))
+    }
+
     func testUnauthorizedGroupAndUnrecognizedLayoutAreDenied() throws {
         XCTAssertThrowsError(try select([profile(widget.bundleID, ["group.other"])]))
         let irregular = WidgetSigningPlan.Target(path: "Other/Fixture.appex", bundleID: widget.bundleID, originalEntitlements: [:])

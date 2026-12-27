@@ -1069,7 +1069,7 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_WIDGET_SIGNING
                 if let problem = error as? WidgetSigningError {
                     switch problem {
-                    case .primaryProfileMismatch(let id, let reason):
+                    case .primaryProfileMismatch(let id, let reason, let scope, let savedCount):
                         switch reason {
                         case .expired:
                             status = "The main app provisioning profile has expired. Choose a current profile for this app."
@@ -1078,7 +1078,7 @@ struct LocalSigningPage: View {
                         case .team:
                             status = "The main app provisioning profile has inconsistent signing team details."
                         case .bundleIdentifier:
-                            status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Add a matching profile under App & extension profiles.")
+                            status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Profile scope: " + scope + ". Additional saved profiles checked: " + String(savedCount) + ". No authorized match (PROFILE-01).")
                         }
                     case .missingWidgetProfile(let id):
                         status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ". Add it under Signing & Installation → App & extension profiles.")
