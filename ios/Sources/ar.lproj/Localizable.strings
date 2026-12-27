@@ -716,3 +716,9 @@
 "local-paired-verified" = "تم التحقق من التثبيت على هذا الآيفون.";
 
 "theme-original-bundled" = "الثيم الأصلي مدمج";
+
+"local-paired-pairing-failed" = "توقف التثبيت عند سجل الاقتران المحفوظ (PAIR-01). لم يُرسل طلب تثبيت.";
+"local-paired-tunnel-failed" = "توقف التثبيت عند اتصال النفق (TUNNEL-02). لم يُرسل طلب تثبيت.";
+"local-paired-proxy-failed" = "تعذر فتح خدمة التثبيت بالاقتران (PROXY-03). لم يُرسل طلب تثبيت.";
+"local-paired-inventory-failed" = "تعذر التحقق من التطبيقات المثبتة (SCAN-04). لم يُرسل طلب تثبيت.";
+"local-paired-afc-failed" = "تعذر الاتصال بخدمة نقل الملف إلى التثبيت (AFC-05). لم يُرسل طلب تثبيت.";

@@ -2,6 +2,15 @@
 import XCTest
 @testable import IPAWatch
 final class InstallTransportTests: XCTestCase {
+    func testPairedReconnectOnlyBeforeTransferOrSubmission() {
+        for stage in [PairedInstallFailure.tunnel, .proxy, .inventory, .afc] {
+            XCTAssertTrue(stage.mayReconnect)
+        }
+        for stage in [PairedInstallFailure.unavailable, .pairing, .staging, .submitted, .selfUpdate] {
+            XCTAssertFalse(stage.mayReconnect)
+        }
+    }
+
     func testPreserveExistingHTTPSAndRequireExplicitPairingPreference() {
         XCTAssertEqual(InstallTransport.resolve(hasHTTPS: true, hasPairing: true, preferPaired: false), .https)
         XCTAssertEqual(InstallTransport.resolve(hasHTTPS: true, hasPairing: true, preferPaired: true), .paired)

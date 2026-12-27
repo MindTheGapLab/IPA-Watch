@@ -64,6 +64,13 @@ final class OriginalTendieTests: XCTestCase {
         }
     }
 
+    func testOriginalFrameUsesSameWindowCropOnScrolledPage() {
+        let whole = CGRect(x: 0, y: 0, width: 430, height: 932)
+        let page = CGRect(x: 0, y: 120, width: 430, height: 700)
+        XCTAssertEqual(OriginalFramePlayback.center(window: whole, page: whole), CGPoint(x: 215, y: 466))
+        XCTAssertEqual(OriginalFramePlayback.center(window: whole, page: page), CGPoint(x: 215, y: 346))
+    }
+
     func testInvalidDownloadCannotInstallTheme() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

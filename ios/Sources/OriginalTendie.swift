@@ -144,6 +144,7 @@ final class OriginalThemeStore: ObservableObject {
     @Published private(set) var ready: Set<OriginalTendiePack> = Set(OriginalTendiePack.allCases.filter(OriginalTendieDisk.installed))
     @Published private(set) var downloading: OriginalTendiePack?
     @Published private(set) var failed: OriginalTendiePack?
+    let playback = OriginalFramePlayback()
     private var task: Task<Void, Never>?
 
     func download(_ pack: OriginalTendiePack) {
@@ -173,16 +174,77 @@ final class OriginalThemeStore: ObservableObject {
     }
 }
 
+// Independent observable model: the root WatchView does not subscribe to
+// the 24 fps frame updates. Exactly one root task decodes frames.
+@MainActor
+final class OriginalFramePlayback: ObservableObject {
+    @Published private(set) var frame: CGImage?
+    @Published private(set) var pack: OriginalTendiePack?
+    @Published private(set) var windowFrame: CGRect?
+    private var start = ProcessInfo.processInfo.systemUptime
+
+    func rememberWindow(_ value: CGRect) {
+        guard value.width > 0, value.height > 0, windowFrame != value else { return }
+        windowFrame = value
+    }
+
+    nonisolated static func center(window: CGRect, page: CGRect) -> CGPoint {
+        CGPoint(x: window.midX - page.minX, y: window.midY - page.minY)
+    }
+
+    func run(_ selected: OriginalTendiePack, ready: Bool, animated: Bool,
+             reduceTransparency: Bool, checking: Bool) async {
+        if pack != selected {
+            frame = nil
+            pack = selected
+            start = ProcessInfo.processInfo.systemUptime
+        }
+        guard !reduceTransparency, ready, let folder = try? OriginalTendieDisk.folder(selected) else {
+            frame = nil
+            return
+        }
+        var last = -1
+        repeat {
+            guard !Task.isCancelled else { return }
+            let tickStart = ProcessInfo.processInfo.systemUptime
+            let elapsed = animated ? tickStart - start : 0
+            let index = selected.frameIndex(at: elapsed)
+            if index != last {
+                let image = await Task.detached(priority: .utility) {
+                    OriginalTendieDisk.loadFrame(selected, index: index, framesDirectory: folder)
+                }.value
+                guard !Task.isCancelled, pack == selected else { return }
+                if let image { frame = image }
+                last = index
+            }
+            if !animated { break }
+            let interval = checking ? max(selected.cadence, 1.0 / 15.0) : selected.cadence
+            let remaining = max(0.001, interval - (ProcessInfo.processInfo.systemUptime - tickStart))
+            try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+        } while !Task.isCancelled
+    }
+}
+
+@MainActor
 struct OriginalTendieBackdrop: View {
     let pack: OriginalTendiePack
     @ObservedObject var assets: OriginalThemeStore
+    @ObservedObject private var playback: OriginalFramePlayback
     let checking: Bool
+    let drivesPlayback: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.scenePhase) private var scenePhase
-    @State private var frame: CGImage?
-    @State private var start = ProcessInfo.processInfo.systemUptime
-    @State private var displayedPack: OriginalTendiePack?
+
+    init(pack: OriginalTendiePack, assets: OriginalThemeStore, checking: Bool,
+         drivesPlayback: Bool = false) {
+        self.pack = pack
+        self._assets = ObservedObject(wrappedValue: assets)
+        self._playback = ObservedObject(wrappedValue: assets.playback)
+        self.checking = checking
+        self.drivesPlayback = drivesPlayback
+    }
+
     private var animated: Bool { !reduceMotion && scenePhase == .active }
     private var key: String {
         "\(pack.rawValue)-\(assets.ready.contains(pack))-\(animated)-\(reduceTransparency)-\(checking)"
@@ -190,44 +252,32 @@ struct OriginalTendieBackdrop: View {
 
     var body: some View {
         GeometryReader { geo in
+            let page = geo.frame(in: .global)
+            let window = drivesPlayback ? page : (playback.windowFrame ?? page)
             ZStack {
                 Color.black
-                if !reduceTransparency, let frame {
+                if !reduceTransparency, playback.pack == pack, let frame = playback.frame,
+                   window.width > 0, window.height > 0 {
                     Image(decorative: frame, scale: 1, orientation: .up)
                         .resizable().scaledToFill()
-                        .frame(width: geo.size.width, height: geo.size.height).clipped()
+                        .frame(width: window.width, height: window.height)
+                        .clipped()
+                        .position(OriginalFramePlayback.center(window: window, page: page))
                 }
             }
+            .onAppear { if drivesPlayback { playback.rememberWindow(page) } }
+            .onChange(of: page) { next in
+                if drivesPlayback { playback.rememberWindow(next) }
+            }
         }
+        .clipped()
         .ignoresSafeArea()
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: key) {
-            if displayedPack != pack {
-                frame = nil
-                displayedPack = pack
-                start = ProcessInfo.processInfo.systemUptime
-            }
-            guard !reduceTransparency, assets.ready.contains(pack), let framesDirectory = try? OriginalTendieDisk.folder(pack) else { frame = nil; return }
-            var last = -1
-            repeat {
-                guard !Task.isCancelled else { return }
-                let tickStart = ProcessInfo.processInfo.systemUptime
-                let elapsed = animated ? tickStart - start : 0
-                let index = pack.frameIndex(at: elapsed)
-                if index != last {
-                    let image = await Task.detached(priority: .utility) {
-                        OriginalTendieDisk.loadFrame(pack, index: index, framesDirectory: framesDirectory)
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    if let image { frame = image }
-                    last = index
-                }
-                if !animated { break }
-                let interval = checking ? max(pack.cadence, 1.0 / 15.0) : pack.cadence
-                let remaining = max(0.001, interval - (ProcessInfo.processInfo.systemUptime - tickStart))
-                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
-            } while !Task.isCancelled
+            guard drivesPlayback else { return }
+            await playback.run(pack, ready: assets.ready.contains(pack), animated: animated,
+                               reduceTransparency: reduceTransparency, checking: checking)
         }
     }
 }

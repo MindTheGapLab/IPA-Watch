@@ -713,3 +713,9 @@
 "local-paired-verified" = "Installation verified on this iPhone.";
 
 "theme-original-bundled" = "Original theme included";
+
+"local-paired-pairing-failed" = "Paired installation stopped at the saved pairing record (PAIR-01). No install submitted.";
+"local-paired-tunnel-failed" = "Paired installation stopped at the remote tunnel (TUNNEL-02). No install submitted.";
+"local-paired-proxy-failed" = "Paired installation could not open the installation service (PROXY-03). No install submitted.";
+"local-paired-inventory-failed" = "Paired installation could not read installed apps (SCAN-04). No install submitted.";
+"local-paired-afc-failed" = "Paired installation could not connect to the file staging service (AFC-05). No install submitted.";

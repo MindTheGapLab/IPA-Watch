@@ -130,6 +130,16 @@ extension DirectInventory {
     }
 
     static func scan() throws -> [InstalledAppRecord] {
+        do { return try scanOnce() }
+        catch let failure as DirectInventoryError where failure == .connection || failure == .inventory {
+            // A single read-only retry for a stale cellular route; never touch
+            // the user's airplane mode or change any network settings.
+            Thread.sleep(forTimeInterval: 1.0)
+            return try scanOnce()
+        }
+    }
+
+    private static func scanOnce() throws -> [InstalledAppRecord] {
         guard let data = try? Data(contentsOf: pairingURL) else { throw DirectInventoryError.pairing }
         let pairing = try pairingHandle(data)
         defer { rp_pairing_file_free(pairing) }
@@ -159,6 +169,12 @@ extension DirectInventory {
         try check(installation_proxy_connect_rsd(adapter, handshake, &proxy), .inventory)
         guard let proxy else { throw DirectInventoryError.inventory }
         defer { installation_proxy_client_free(proxy) }
+        return try readInventory(proxy: proxy)
+    }
+
+    // Same, bounded installation-proxy inventory parser used for Scan Apps
+    // and paired install; does not open another tunnel.
+    private static func readInventory(proxy: OpaquePointer) throws -> [InstalledAppRecord] {
         var buffer: UnsafeMutableRawPointer?
         var count = 0
         let browseError = "User".withCString {

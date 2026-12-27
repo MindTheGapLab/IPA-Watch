@@ -476,7 +476,11 @@ struct WatchView: View {
         .background {
             if theme == .lighthouse {
                 LighthouseBackground(stillOnly: true)
-            } else if theme == .neonOrbit || theme == .firelight || theme == .ronin {
+            } else if theme == .firelight || theme == .ronin {
+                OriginalTendieBackdrop(pack: theme == .firelight ? .fogata : .ronin,
+                    assets: originalThemeAssets, checking: store.checkingAll || manualCheckStarted != nil,
+                    drivesPlayback: true)
+            } else if theme == .neonOrbit {
                 Color.black.ignoresSafeArea() // The active page owns the single animated surface.
             } else if theme == .glass {
                 glassBackdrop
@@ -1145,6 +1149,9 @@ struct WatchView: View {
                 .padding(.vertical, 10)
                 .background {
                     if theme == .glass { glassSurface(Rectangle(), highlight: 0.035) }
+                    else if theme == .firelight || theme == .ronin {
+                        Color.black.opacity(0.22).ignoresSafeArea(edges: .top)
+                    }
                 }
                 content()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -2227,8 +2234,11 @@ struct WatchView: View {
             // if the capsule and expanding panel themselves are translucent.
             settingsThemeRow.listRowBackground(Color.clear)
             if theme == .firelight || theme == .ronin {
-                OriginalThemeDownloadRow(pack: theme == .firelight ? .fogata : .ronin, assets: originalThemeAssets)
-                    .listRowBackground(settingsRowBackdrop)
+                let pack: OriginalTendiePack = theme == .firelight ? .fogata : .ronin
+                if OriginalTendieDisk.bundledFolder(pack) == nil {
+                    OriginalThemeDownloadRow(pack: pack, assets: originalThemeAssets)
+                        .listRowBackground(settingsRowBackdrop)
+                }
             }
             if theme == .aurora {
                 auroraColorRow.listRowBackground(settingsRowBackdrop)
@@ -2510,6 +2520,8 @@ struct WatchView: View {
             glassSurface(Rectangle(), highlight: 0.035)
         } else if reduceTransparency {
             isSnowDay ? navigationBarBackground : palette.bar
+        } else if theme == .firelight || theme == .ronin {
+            Color.black.opacity(0.27)
         } else {
             Color.clear
         }
