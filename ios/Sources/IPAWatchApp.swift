@@ -288,6 +288,26 @@ final class WatchStore: ObservableObject {
     @Published private(set) var blockedUntil: Date?
     @Published private(set) var checkingAll = false
     @Published private(set) var automatic = true
+    struct CheckCatalogFailure: Equatable, Identifiable {
+        let url: URL
+        let reason: String
+        var id: URL { url }
+    }
+
+    enum CheckSummaryOutcome: Equatable {
+        case successful
+        case failed(String)
+        case informational(String)
+        var failureReason: String? {
+            if case .failed(let reason) = self { return reason }
+            return nil
+        }
+        var informationReason: String? {
+            if case .informational(let reason) = self { return reason }
+            return nil
+        }
+    }
+
     struct CheckProgress {
         let total: Int
         var completed = 0
@@ -297,6 +317,8 @@ final class WatchStore: ObservableObject {
         var catalogTotal = 0
         var catalogsCompleted = 0
         var catalogsFailed = 0
+        var catalogFailures: [CheckCatalogFailure] = []
+        var appErrorReasons: [String: String] = [:]
         var overallCompleted: Int { completed + catalogsCompleted }
         var overallTotal: Int { total + catalogTotal }
     }
@@ -317,6 +339,9 @@ final class WatchStore: ObservableObject {
         var catalogURLs: [URL]? = nil
         var completedCatalogURLs: [URL]? = nil
         var failedCatalogURLs: [URL]? = nil
+        // Optional metadata only; old persisted check sessions retain URLs.
+        var catalogFailureReasons: [String: String]? = nil
+        var appErrorReasons: [String: String]? = nil
 
         var remainingCatalogURLs: [URL] {
             let completed = Set(completedCatalogURLs ?? [])
@@ -329,7 +354,10 @@ final class WatchStore: ObservableObject {
             CheckProgress(total: orderedIDs.count, completed: completedIDs.count,
                           checkedIDs: checkedIDs, skippedIDs: skippedIDs, active: !isComplete,
                           catalogTotal: catalogURLs?.count ?? 0, catalogsCompleted: completedCatalogURLs?.count ?? 0,
-                          catalogsFailed: failedCatalogURLs?.count ?? 0)
+                          catalogsFailed: failedCatalogURLs?.count ?? 0,
+                          catalogFailures: (failedCatalogURLs ?? []).map { url in
+                              CheckCatalogFailure(url: url, reason: catalogFailureReasons?[url.absoluteString] ?? "check-source-failure-unknown")
+                          }, appErrorReasons: appErrorReasons ?? [:])
         }
     }
 
@@ -484,7 +512,7 @@ final class WatchStore: ObservableObject {
              platform: AppPlatform? = nil) -> String? {
         guard let repo = repository(input) else { notice = "invalid"; return nil }
         let selected = platform ?? (repo == "hubzzzgr/sidestore-tvos" ? .iOS : AppPlatform.hint(repo) ?? .iOS)
-        guard !apps.contains(where: { $0.repo == repo && $0.appPlatform == selected }) else { notice = "duplicate"; return nil }
+        guard !apps.contains(where: { $0.repo.lowercased() == repo.lowercased() && $0.appPlatform == selected }) else { notice = "duplicate"; return nil }
         notice = nil
         var key: String? = selected == .tvOS ? repo + "|tvos" : nil
         if apps.contains(where: { $0.id == (key ?? repo) }) { key = repo + "|" + selected.rawValue }
@@ -733,6 +761,28 @@ final class WatchStore: ObservableObject {
         case .nightlyUnverified: return "nightlyUnverified"
         case .unknown: return "comparison-unavailable"
         }
+    }
+
+    // Partition completed checks independently from the active radar.
+    func checkSummaryOutcome(_ app: TrackedApp) -> CheckSummaryOutcome {
+        func review(_ reason: String) -> CheckSummaryOutcome {
+            if let key = app.ipaReviewKey(reason), key == app.ignoredIPAReview {
+                return .informational("check-review-ignored")
+            }
+            if reason == "app-store-reference" { return .informational(reason) }
+            return .failed(reason)
+        }
+        if let reason = errors[app.id] ?? checkProgress?.appErrorReasons[app.id] { return review(reason) }
+        guard let release = app.release else { return .failed("unchecked-card") }
+        if app.kind == .github, release.rolling == nil, release.verifiedPackage == nil {
+            return review("ipa-package-unverified")
+        }
+        if app.isAppStoreSource && !app.comparesOfficialVersion { return .informational("app-store-reference") }
+        if !app.isInstalled && app.installedVersionLabel.isEmpty {
+            return .informational("check-tracked-no-installed-version")
+        }
+        if let reason = checkReviewReason(app) { return review(reason) }
+        return .successful
     }
 
     // Only inspect packages advertised by the app's existing sources. Never
@@ -1809,7 +1859,14 @@ final class WatchStore: ObservableObject {
     }
 
     func check(_ id: String, refresh: Bool = false) async {
-        _ = await check(id, refresh: refresh, catalogBatch: nil, packageBatch: nil)
+        let finished = await check(id, refresh: refresh, catalogBatch: nil, packageBatch: nil)
+        // Persist the latest result for a completed single-app recheck.
+        if finished, var session = checkSession, session.isComplete, session.checkedIDs.contains(id) {
+            var reasons = session.appErrorReasons ?? [:]
+            reasons[id] = errors[id]
+            session.appErrorReasons = reasons
+            persist(session)
+        }
     }
 
     private func readCatalog(_ url: URL, refresh: Bool, batch: CheckCatalogBatch?) async throws -> [TrackedApp] {
@@ -2073,6 +2130,9 @@ final class WatchStore: ObservableObject {
               session.skippedIDs.contains(id) else { return }
         session.skippedIDs.removeAll { $0 == id }
         if !session.checkedIDs.contains(id) { session.checkedIDs.append(id) }
+        var reasons = session.appErrorReasons ?? [:]
+        reasons[id] = errors[id]
+        session.appErrorReasons = reasons
         persist(session)
     }
 
@@ -2326,24 +2386,33 @@ final class WatchStore: ObservableObject {
 
     private func refreshQueuedCatalog(_ url: URL, batch: CheckCatalogBatch) async {
         guard !Task.isCancelled else { return }
-        var failed = false
+        var failureReason: String?
         if stillHasCatalog(url) {
             do {
                 let entries = try await batch.read(url)
                 guard !Task.isCancelled else { return }
-                if entries.isEmpty { failed = true }
+                if entries.isEmpty { failureReason = "check-source-empty" }
                 else if await mergeRefreshedCatalog(entries, url: url) {
                     checkAppsNeedSave = true
                 }
                 guard !Task.isCancelled else { return }
             } catch {
                 guard !Task.isCancelled else { return }
-                failed = true
+                switch error as? ImportError {
+                case .sourceTooLarge?: failureReason = "check-source-over-limit"
+                case .sourceFormat?: failureReason = "source-invalid-format"
+                default: failureReason = "source-unavailable"
+                }
             }
         }
         guard var session = checkSession, session.remainingCatalogURLs.contains(url) else { return }
         session.completedCatalogURLs = (session.completedCatalogURLs ?? []) + [url]
-        if failed { session.failedCatalogURLs = (session.failedCatalogURLs ?? []) + [url] }
+        if let failureReason {
+            session.failedCatalogURLs = (session.failedCatalogURLs ?? []) + [url]
+            var reasons = session.catalogFailureReasons ?? [:]
+            reasons[url.absoluteString] = failureReason
+            session.catalogFailureReasons = reasons
+        }
         persist(session)
     }
 
@@ -2353,6 +2422,9 @@ final class WatchStore: ObservableObject {
         session.completedIDs.append(id)
         if apps.contains(where: { $0.id == id && $0.monitorsUpdates }) {
             session.checkedIDs.append(id)
+            var reasons = session.appErrorReasons ?? [:]
+            reasons[id] = errors[id]
+            session.appErrorReasons = reasons
         } else if !session.skippedIDs.contains(id) {
             session.skippedIDs.append(id)
         }

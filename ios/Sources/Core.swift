@@ -78,7 +78,14 @@ struct TrackedApp: Identifiable, Codable {
 
     var selectedChannel: ReleaseChannel { channel ?? .stable }
     var kind: AppProvider { provider ?? .github }
-    var release: Release? { feed ?? latest }
+    var release: Release? {
+        if kind == .github && isOpenMinisRepository(repo) {
+            return [feed, latest].compactMap { $0 }.first { release in
+                release.assets.contains { repositoryIPA($0, repo: repo, platform: appPlatform) }
+            }
+        }
+        return feed ?? latest
+    }
     var isAppStoreSource: Bool { sourceURL.map(isAppStoreURL) == true }
     var canUseImportedVersion: Bool {
         guard officialStoreInstallation != true, let importedVersion else { return false }
@@ -285,6 +292,17 @@ struct TrackedApp: Identifiable, Codable {
             }
             return release.assets.count == 1 ? release.assets.first : nil
         }
+        if isOpenMinisRepository(repo) {
+            let candidates = release.assets.filter { repositoryIPA($0, repo: repo, platform: .iOS) }
+            if let name = preferredIPAName {
+                if let exact = candidates.first(where: { $0.name == name }) { return exact }
+                guard let variant = minisAssetVariant(name) else { return nil }
+                let matches = candidates.filter { minisAssetVariant($0.name) == variant }
+                return matches.count == 1 ? matches.first : nil
+            }
+            let matches = candidates.filter { minisAssetVariant($0.name) == "basic-jit" }
+            return matches.count == 1 ? matches.first : nil
+        }
         if isCombinedLiveContainer {
             return release.assets.first { $0.name.lowercased() == "livecontainer+sidestore.ipa" }
         }
@@ -341,14 +359,14 @@ struct TrackedApp: Identifiable, Codable {
             return (release.verifiedPackage.flatMap { VersionParts($0.label) },
                     selectedPackage(release).flatMap { asjTokAssetVersions($0.name) }.flatMap { VersionParts($0.tweak) })
         }
-        return (release.verifiedPackage.flatMap { VersionParts($0.label) } ?? sideTVStoreReleaseVersion(release.tag, repo: repo) ?? iTorrentReleaseVersion(release.tag, repo: repo) ?? VersionParts(release.rolling?.version ?? release.baseVersion ?? (isRyukGramRepository ? "" : release.tag)),
+        return (release.verifiedPackage.flatMap { VersionParts($0.label) } ?? sideTVStoreReleaseVersion(release.tag, repo: repo) ?? iTorrentReleaseVersion(release.tag, repo: repo) ?? minisReleaseVersion(release.tag, repo: repo) ?? VersionParts(release.rolling?.version ?? release.baseVersion ?? (isRyukGramRepository ? "" : release.tag)),
          VersionParts(release.tweakVersion ?? (isRyukGramRepository ? release.tag : "")))
     }
 
     @discardableResult
     mutating func normalizeInstalled() -> Bool {
         let before = [installed, installedBuild, installedTweak, installedTweakBuild, versionLayout]
-        if let parts = VersionParts(installed) {
+        if let parts = minisReleaseVersion(installed, repo: repo) ?? VersionParts(installed) {
             installed = parts.version
             installedBuild = buildNumber(installedBuild) ?? parts.build
         }
@@ -521,7 +539,8 @@ struct Release: Codable {
             return rolling.version.map { VersionParts($0)?.version ?? $0 }
                 ?? WatchLanguage.text("unknown-version")
         }
-        return VersionParts(tag)?.version ?? tag
+        let repo = url.pathComponents.dropFirst().prefix(2).joined(separator: "/")
+        return minisReleaseVersion(tag, repo: repo)?.version ?? VersionParts(tag)?.version ?? tag
     }
 
     enum CodingKeys: String, CodingKey {
@@ -626,6 +645,26 @@ func versionStatus(_ installed: String, _ latest: String) -> VersionStatus {
         }
         return a.count == b.count ? .current : a.count < b.count ? .update : .ahead
     }
+}
+
+func isOpenMinisRepository(_ repo: String) -> Bool {
+    repo.lowercased() == "openminis/openminis"
+}
+
+func minisReleaseVersion(_ tag: String, repo: String) -> VersionParts? {
+    guard isOpenMinisRepository(repo),
+          let regex = try? NSRegularExpression(pattern: #"^(?:ios-)?v?(\d+(?:\.\d+)+)-(?:beta-)?build(\d+)$"#, options: [.caseInsensitive]),
+          let match = regex.firstMatch(in: tag, range: NSRange(tag.startIndex..., in: tag)),
+          let version = Range(match.range(at: 1), in: tag),
+          let build = Range(match.range(at: 2), in: tag) else { return nil }
+    return VersionParts("\(tag[version]) (\(tag[build]))")
+}
+
+func minisAssetVariant(_ name: String) -> String? {
+    guard let regex = try? NSRegularExpression(pattern: #"^Minis-\d+(?:\.\d+)+-\d+-(basic-jit|group-jit|full-jit|trollstore-jit|trollstore-autojit-A11-or-older-ONLY)\.ipa$"#, options: [.caseInsensitive]),
+          let match = regex.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)),
+          let variant = Range(match.range(at: 1), in: name) else { return nil }
+    return String(name[variant]).lowercased()
 }
 
 func sideTVStoreReleaseVersion(_ tag: String, repo: String) -> VersionParts? {

@@ -7,7 +7,7 @@ enum ReleaseChannel: String, Codable, CaseIterable, Hashable {
         guard !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
         guard title.range(of: #"\b(?:do not use|withdrawn|recalled|yanked)\b"#,
                           options: [.regularExpression, .caseInsensitive]) == nil else { return false }
-        let version = String((sideTVStoreReleaseVersion(tag, repo: repo)?.version ?? iTorrentReleaseVersion(tag, repo: repo)?.version ?? VersionParts(tag)?.version ?? tag).prefix(while: { $0 != "+" }))
+        let version = String((sideTVStoreReleaseVersion(tag, repo: repo)?.version ?? iTorrentReleaseVersion(tag, repo: repo)?.version ?? minisReleaseVersion(tag, repo: repo)?.version ?? VersionParts(tag)?.version ?? tag).prefix(while: { $0 != "+" }))
         let development = #"(?:^|[^a-z])(?:nightly|dev|canary|snapshot|experimental)(?=$|[^a-z])"#
         let preview = #"(?:^|[^a-z])(?:pre[-_. ]?release|preview|alpha|beta|rc|release[-_. ]?candidate|testflight)(?=$|[^a-z])"#
         if String(tag.prefix(while: { $0 != "+" })).range(of: development, options: [.regularExpression, .caseInsensitive]) != nil ||
@@ -26,13 +26,32 @@ enum ReleaseChannel: String, Codable, CaseIterable, Hashable {
     }
 }
 
+func nonAppleRelease(_ text: String) -> Bool {
+    text.range(of: #"(?:^|[^a-z0-9])(?:android|apk|aab|windows|linux|macos|darwin|desktop)(?=$|[^a-z0-9])"#,
+               options: [.regularExpression, .caseInsensitive]) != nil
+}
+
+func foreignPhoneRelease(_ tag: String, repo: String, title: String = "") -> Bool {
+    if repo.lowercased() == "hubzzzgr/sidestore-tvos" { return false }
+    let hint = AppPlatform.hint(tag) ?? AppPlatform.hint(title)
+    if let hint { return hint != .iOS }
+    return nonAppleRelease(tag) || nonAppleRelease(title)
+}
+
 func repositoryIPA(_ asset: Release.Asset, repo: String, platform: AppPlatform) -> Bool {
-    guard githubURL(asset.url) else { return false }
+    guard githubURL(asset.url), isProductionIPA(asset.name) else { return false }
     // The SideStore-tvOS companion itself is an iPhone application.
-    if repo == "hubzzzgr/sidestore-tvos" { return platform == .iOS && isAppIPA(asset.name) }
-    if platform == .iOS { return isAppIPA(asset.name) }
-    return isPlatformIPA(asset.name, url: asset.url, platform: platform,
-                         defaultPlatform: AppPlatform.hint(repo) ?? .iOS)
+    if repo.lowercased() == "hubzzzgr/sidestore-tvos" { return platform == .iOS && isAppIPA(asset.name) }
+    // Explicit asset platform takes priority on releases shipping both platforms.
+    if let hint = AppPlatform.hint(asset.name) { return hint == platform }
+    guard !nonAppleRelease(asset.name) else { return false }
+    let segments = asset.url.path.split(separator: "/")
+    if segments.count >= 6, segments[2] == "releases", segments[3] == "download" {
+        let tag = segments.dropFirst(4).dropLast().joined(separator: "/")
+        if let hint = AppPlatform.hint(tag) { return hint == platform }
+        guard !nonAppleRelease(tag) else { return false }
+    }
+    return (AppPlatform.hint(repo) ?? .iOS) == platform
 }
 
 func tubeHausAppReleaseTag(_ tag: String) -> Bool {
@@ -181,7 +200,9 @@ final class ReleaseClient {
         if let blockedUntil, blockedUntil <= now { self.blockedUntil = nil }
         let current = cached.flatMap { release in
             release.channel == channel &&
-                (platform == .iOS || release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }) &&
+                (release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) } ||
+                 (release.assets.isEmpty && platform == .iOS && !isOpenMinisRepository(repo) &&
+                  !foreignPhoneRelease(release.tag, repo: repo))) &&
                 (repo != "biolend83/tubehaus" ||
                  tubeHausAppReleaseTag(release.tag) && release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }) ? release : nil
         }
@@ -198,8 +219,8 @@ final class ReleaseClient {
         }
         // Atom/redirect lacks package assets. Never guess an Apple TV release
         // from a mixed repository's tag when the API could not verify platform.
-        if platform == .tvOS { return ReleaseResult(warning: warning) }
-        if let feed, feed.channel == channel, (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag(feed.tag)),
+        if platform == .tvOS || isOpenMinisRepository(repo) { return ReleaseResult(warning: warning) }
+        if let feed, feed.channel == channel, !foreignPhoneRelease(feed.tag, repo: repo), (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag(feed.tag)),
            let checked = feed.checked, (0..<300).contains(now.timeIntervalSince(checked)) {
             return ReleaseResult(feed: feed, warning: warning)
         }
@@ -227,7 +248,7 @@ final class ReleaseClient {
         guard let (_, response) = try? await session.data(for: request),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               let finalURL = http.url, let tag = releaseTag(finalURL, repo: repo),
-              ReleaseChannel.stable.matches(tag, repo: repo),
+              ReleaseChannel.stable.matches(tag, repo: repo), !foreignPhoneRelease(tag, repo: repo),
               repo != "biolend83/tubehaus" || tubeHausAppReleaseTag(tag) else { return nil }
         return Release(tag: tag, url: finalURL, assets: [], checked: clock(), channel: .stable, source: "redirect")
     }
@@ -288,17 +309,29 @@ final class ReleaseClient {
         default: throw WatchError.failed
         }
         let releases = try JSONDecoder().decode([GitHubRelease].self, from: data)
-        guard let decoded = releases.first(where: {
-            guard !$0.draft, githubURL($0.url),
-                  channel.matches($0.tag, prerelease: $0.prerelease, title: $0.name ?? "", repo: repo) else { return false }
-            if repo != "biolend83/tubehaus" && platform == .iOS { return true }
-            // An Apple TV record only sees releases with a relevant TV IPA,
-            // never the latest iPhone/desktop release from the same repository.
-            return (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag($0.tag)) &&
-                $0.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }
-        }) else { throw WatchError.missing }
+        let matching = releases.filter {
+            !$0.draft && githubURL($0.url) &&
+                channel.matches($0.tag, prerelease: $0.prerelease, title: $0.name ?? "", repo: repo) &&
+                (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag($0.tag))
+        }
+        // Prefer a release carrying an actual IPA for the selected platform.
+        // Preserve intentional tag-only iPhone trackers, but never treat an
+        // explicitly Android/desktop/tvOS release or an APK-only release as iOS.
+        let packaged = matching.first { release in
+            release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }
+        }
+        let tagOnly = platform == .iOS && !isOpenMinisRepository(repo) && repo != "biolend83/tubehaus" ?
+            matching.first { release in
+                !foreignPhoneRelease(release.tag, repo: repo, title: release.name ?? "") &&
+                    !release.assets.contains {
+                        let name = $0.name.lowercased()
+                        return isProductionIPA(name) || name.hasSuffix(".apk") || name.hasSuffix(".aab")
+                    }
+            } : nil
+        guard let decoded = packaged ?? tagOnly else { throw WatchError.missing }
         let assets = decoded.assets.filter { repositoryIPA($0, repo: repo, platform: platform) }
-        let baseVersion = repo == "faroukbmiled/ryukgram" ? ryukGramBase(decoded) : nil
+        let minis = minisReleaseVersion(decoded.tag, repo: repo)
+        let baseVersion = repo == "faroukbmiled/ryukgram" ? ryukGramBase(decoded) : minis?.version
         var rolling: NightlyBuild?
         if channel == .nightly {
             let initial = NightlyBuild.release(repo: repo, id: decoded.id, published: decoded.published,
@@ -315,7 +348,7 @@ final class ReleaseClient {
             }
         }
         return Release(tag: decoded.tag, url: decoded.url, assets: assets, checked: now,
-                       etag: http.value(forHTTPHeaderField: "ETag"), channel: channel, baseVersion: baseVersion, rolling: rolling)
+                       etag: http.value(forHTTPHeaderField: "ETag"), channel: channel, build: minis?.build, baseVersion: baseVersion, rolling: rolling)
     }
 
     private func ryukGramBase(_ release: GitHubRelease) -> String? {
@@ -380,6 +413,7 @@ final class AtomRelease: NSObject, XMLParserDelegate {
         if elements == ["feed", "entry"], result == nil {
             for url in links {
                 if let tag = releaseTag(url, repo: repo), channel.matches(tag, title: title, repo: repo),
+                   !foreignPhoneRelease(tag, repo: repo, title: title),
                    repo != "biolend83/tubehaus" || tubeHausAppReleaseTag(tag) {
                     result = Release(tag: tag, url: url, assets: [], checked: checked, channel: channel, source: "atom")
                     break

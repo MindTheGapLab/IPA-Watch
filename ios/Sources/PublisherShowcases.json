@@ -420,7 +420,7 @@
   {
     "name": "Minis",
     "bundle": "",
-    "source": "https://openminis.app/",
+    "source": "https://github.com/OpenMinis/OpenMinis",
     "description": "An AI assistant for iPhone and other platforms.",
     "features": [
       "Connect to supported AI providers",

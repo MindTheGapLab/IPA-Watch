@@ -1979,20 +1979,10 @@ XCTAssertEqual(info.label.lowercased(), "app info")
         checkAll.tap()
         XCTAssertTrue(app.staticTexts["ipa-watch-check-summary"].waitForExistence(timeout: 45))
         XCTAssertEqual(app.staticTexts["ipa-watch-check-up-to-date"].label, "Up to date: 2")
-        let disclosure = app.buttons["ipa-watch-check-build-unverified"]
-        reveal(disclosure, in: app)
-        XCTAssertEqual(disclosure.label, "Version matches, build not verified: 2")
-        let first = app.buttons["ipa-watch-unverified-build-app-ipa-watch-fixture/resume-1"]
-        let second = app.buttons["ipa-watch-unverified-build-app-ipa-watch-fixture/resume-2"]
-        XCTAssertFalse(first.exists)
-        XCTAssertFalse(second.exists)
-        disclosure.tap()
+        XCTAssertFalse(app.buttons["ipa-watch-check-build-unverified"].exists)
+        let first = app.buttons["ipa-watch-showcase-tracked-ipa-watch-fixture/resume-1"]
         reveal(first, in: app)
-        XCTAssertEqual(first.label, "Resume 1")
-        XCTAssertEqual(second.label, "Resume 2")
-        first.tap()
-        XCTAssertTrue(app.navigationBars["Resume 1"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["ipa-watch-details-version"].exists)
+        XCTAssertTrue(first.exists)
     }
 
     func testCheckAllKeepsProgressWhenLeavingAndReturning() {

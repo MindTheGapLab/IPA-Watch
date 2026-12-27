@@ -402,6 +402,57 @@ final class CheckResumeTests: XCTestCase {
         XCTAssertEqual(store.checkProgress?.catalogTotal, 2)
         XCTAssertEqual(store.checkProgress?.catalogsCompleted, 2)
         XCTAssertEqual(store.checkProgress?.catalogsFailed, 1)
+        XCTAssertEqual(store.checkProgress?.catalogFailures.first?.url, bad)
+        XCTAssertEqual(store.checkProgress?.catalogFailures.first?.reason, "source-unavailable")
+        let reopened = makeStore(defaults)
+        XCTAssertEqual(reopened.checkProgress?.catalogFailures.first?.url, bad)
+        XCTAssertEqual(reopened.checkProgress?.catalogFailures.first?.reason, "source-unavailable")
+    }
+
+    @MainActor
+    func testCatalogFailureReasonsAndLegacyFallback() async throws {
+        let defaults = try makeDefaults()
+        let empty = try XCTUnwrap(URL(string: "https://example.com/empty.json"))
+        let malformed = try XCTUnwrap(URL(string: "https://example.com/malformed.json"))
+        let entries = [catalogEntry("Empty", version: "1", url: empty), catalogEntry("Malformed", version: "1", url: malformed)]
+        defaults.set(try JSONEncoder().encode(entries), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        let store = WatchStore(defaults: defaults, notificationDelivery: QuietNotifications(), catalogLoader: { url, _ in
+            if url == empty { return [] }
+            throw ImportError.sourceFormat
+        })
+        let completed = await store.checkAll()
+        XCTAssertTrue(completed)
+        let failures = try XCTUnwrap(store.checkProgress?.catalogFailures)
+        XCTAssertEqual(failures.first(where: { $0.url == empty })?.reason, "check-source-empty")
+        XCTAssertEqual(failures.first(where: { $0.url == malformed })?.reason, "source-invalid-format")
+        let legacy = WatchStore.CheckSession(orderedIDs: [], catalogURLs: [empty], completedCatalogURLs: [empty], failedCatalogURLs: [empty])
+        let decoded = try JSONDecoder().decode(WatchStore.CheckSession.self, from: JSONEncoder().encode(legacy))
+        XCTAssertEqual(decoded.progress.catalogFailures.first?.reason, "check-source-failure-unknown")
+        XCTAssertEqual(decoded.progress.catalogFailures.first?.url, empty)
+    }
+
+    @MainActor
+    func testSummaryPartitionsPersistedFailuresIgnoredReviewAndMatchingVersion() throws {
+        let defaults = try makeDefaults()
+        var records = makeApps(3)
+        let url = try XCTUnwrap(URL(string: "https://example.com/App.ipa"))
+        let asset = Release.Asset(name: "App.ipa", url: url)
+        var current = Release(tag: "1.0", url: url, assets: [asset])
+        current.verifiedPackage = VerifiedPackage(bundleID: "com.example.app", version: "1.0", build: "9", assetURL: url)
+        records[0].latest = current
+        records[1].latest = Release(tag: "1.0", url: url, assets: [asset])
+        records[1].ignoredIPAReview = records[1].ipaReviewKey("ipa-package-unverified")
+        XCTAssertNotNil(records[1].ignoredIPAReview)
+        let ids = records.map { $0.id }
+        defaults.set(try JSONEncoder().encode(records), forKey: "ipa-watch-v1")
+        let session = WatchStore.CheckSession(orderedIDs: ids, completedIDs: ids, checkedIDs: ids,
+            appErrorReasons: [ids[1]: "ipa-package-unverified", ids[2]: "source-unavailable"])
+        defaults.set(try JSONEncoder().encode(session), forKey: "ipa-watch-check-session")
+        let store = makeStore(defaults)
+        XCTAssertEqual(store.checkSummaryOutcome(store.apps[0]), .successful)
+        XCTAssertEqual(store.checkSummaryOutcome(store.apps[1]), .informational("check-review-ignored"))
+        XCTAssertEqual(store.checkSummaryOutcome(store.apps[2]), .failed("source-unavailable"))
     }
 
     @MainActor

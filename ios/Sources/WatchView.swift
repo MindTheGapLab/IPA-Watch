@@ -37,6 +37,18 @@ enum GlassPhotoDisk {
         return bytes
     }
 
+    // Read the private stored photo directly at thumbnail resolution; gallery
+    // previews do not depend on the full-size glass theme being selected.
+    static func loadGalleryThumbnail() -> CGImage? {
+        guard let url = try? location(),
+              let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey]),
+              values.isRegularFile == true, values.isSymbolicLink != true,
+              let bytes = values.fileSize, bytes > 0, bytes <= 12 * 1024 * 1024
+        else { return nil }
+        let modified = values.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0
+        return WatchThemeThumbnailCache.image(at: url, key: "glass-\(modified)-\(bytes)")
+    }
+
     static func save(_ bytes: Data) throws {
         let url = try location()
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -108,6 +120,98 @@ private struct WatchGlassViewportArtwork: View {
         }
         .frame(width: max(0, viewport.width), height: max(0, viewport.height))
         .clipped()
+    }
+}
+
+// Thumbnail-only cache. Decoding is serialized and performed off the main
+// actor by gallery tile tasks, once per verified frame / photo revision.
+private enum WatchThemeThumbnailCache {
+    private static let lock = NSLock()
+    private static let images: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.countLimit = 8
+        cache.totalCostLimit = 6 * 1024 * 1024
+        return cache
+    }()
+
+    static func image(at url: URL, key: String) -> CGImage? {
+        lock.lock()
+        defer { lock.unlock() }
+        let cacheKey = key as NSString
+        if let cached = images.object(forKey: cacheKey) { return cached }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, [
+                kCGImageSourceShouldCache: false
+              ] as CFDictionary),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 640,
+                kCGImageSourceShouldCacheImmediately: true
+              ] as CFDictionary)
+        else { return nil }
+        images.setObject(image, forKey: cacheKey, cost: image.bytesPerRow * image.height)
+        return image
+    }
+
+    static func original(_ pack: OriginalTendiePack, ready: Bool) -> CGImage? {
+        guard ready, OriginalTendieDisk.installed(pack),
+              let folder = try? OriginalTendieDisk.folder(pack)
+        else { return nil }
+        return image(at: folder.appendingPathComponent("0.jpg"), key: "original-" + pack.sha256)
+    }
+}
+
+private enum WatchGalleryPhotoSource: Equatable, Sendable {
+    case original(OriginalTendiePack, ready: Bool)
+    case glass(ObjectIdentifier?)
+}
+
+private struct WatchGalleryPhotoPreview: View {
+    let source: WatchGalleryPhotoSource
+    var light = false
+    var symbol = "photo"
+    @State private var image: UIImage?
+    @State private var requested: WatchGalleryPhotoSource?
+
+    var body: some View {
+        GeometryReader { proxy in
+            switch source {
+            case .glass:
+                WatchGlassViewportArtwork(photo: image, viewport: proxy.size,
+                    base: light ? Color(red: 0.83, green: 0.89, blue: 0.91) : Color(red: 0.035, green: 0.047, blue: 0.063),
+                    light: light, opaque: false)
+            case .original:
+                ZStack {
+                    Color(uiColor: .secondarySystemGroupedBackground)
+                    if let image {
+                        Image(uiImage: image).resizable().scaledToFill()
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .clipped()
+                    } else {
+                        Image(systemName: symbol).font(.title2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+                .clipped()
+            }
+        }
+        .task(id: source) {
+            let request = source
+            if requested != request { requested = request; image = nil }
+            let result = await Task.detached(priority: .utility) { () -> CGImage? in
+                switch request {
+                case .original(let pack, let ready):
+                    return WatchThemeThumbnailCache.original(pack, ready: ready)
+                case .glass:
+                    return GlassPhotoDisk.loadGalleryThumbnail()
+                }
+            }.value
+            guard !Task.isCancelled, requested == request else { return }
+            image = result.map { UIImage(cgImage: $0) }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -1294,7 +1398,7 @@ struct WatchView: View {
         ("KeyReach", "dev.keyreach.beta", "https://github.com/ahalotaibi/KeyReach-Releases"),
         ("TubeHaus", "", "https://github.com/biolend83/tubehaus"),
         ("iCTRL", "", "https://github.com/OpenMinis/iCTRL"),
-        ("Minis", "", ""),
+        ("Minis", "", "https://github.com/OpenMinis/OpenMinis"),
         ("iSH", "app.ish.iSH", "https://community-apps.sidestore.io/sidecommunity.json"),
         ("iTorrent", "com.xitrix.iTorrent2", "https://github.com/XITRIX/iTorrent"),
         ("Stremio", "com.stremio.pal", "https://dl.strem.io/apple/altstore/source.json"),
@@ -1317,8 +1421,8 @@ struct WatchView: View {
         ("ytkace", "com.google.ios.youtube", "https://github.com/itzzace/ytkace")
     ]
 
-    private let featuredNames = ["KeyReach", "Andarium", "TubeHaus"]
-    private let addFeaturedNames = ["KeyReach", "SideStore", "SideTVstore", "LiveContainer", "Feather", "Stremio", "Andarium", "TubeHaus", "AltLoad", "WireGuard"]
+    private let featuredNames = ["KeyReach", "Andarium", "TubeHaus", "Minis"]
+    private let addFeaturedNames = ["KeyReach", "SideStore", "SideTVstore", "LiveContainer", "Feather", "Stremio", "Andarium", "TubeHaus", "AltLoad", "WireGuard", "Minis"]
 
     private let suggestedGroups = [
         ("suggested-tools", ["WQFiles", "WQ Toolkit", "Regitela", "StikDebug", "GestaltX", "iCTRL", "Minis", "iSH", "iTorrent", "WireGuard"]),
@@ -1870,7 +1974,7 @@ struct WatchView: View {
 
     private func suggestedShowcase(_ index: Int) {
         let (name, bundle, address) = suggestedApps[index]
-        let url = publicURL(address) ?? (name == "Minis" ? publicURL("https://openminis.app/") : nil)
+        let url = publicURL(address)
         let repo = url?.host == "github.com" ? repository(address) : nil
         let iconData = suggestedBundledIcons[name].flatMap { UIImage(named: $0)?.pngData() }
         let existing = store.apps.first { app in
@@ -2004,7 +2108,8 @@ struct WatchView: View {
         suggestedResult = nil
         Task {
             if let repo = draft.repo {
-                if let id = store.add(repo, installed: installed, channel: .stable, name: draft.name) {
+                let channel: ReleaseChannel = isOpenMinisRepository(repo) ? .beta : .stable
+                if let id = store.add(repo, installed: installed, channel: channel, name: draft.name) {
                     await store.check(id)
                 }
             } else if !(await store.trackSuggestedApp(name: draft.name, bundleID: draft.bundleID,
@@ -2177,6 +2282,33 @@ struct WatchView: View {
         return AnyView(row)
     }
 
+    // Gallery-only stills. The real theme renderer and preference transition are unchanged.
+    private func themeGalleryPreview(_ value: WatchTheme, icon: String) -> AnyView {
+        switch value {
+        case .lighthouse:
+            return AnyView(LighthouseBackground(stillOnly: true))
+        case .snow:
+            return AnyView(SnowBackground(lighting: snowLighting)
+                .environment(\.accessibilityReduceMotion, true))
+        case .aurora:
+            return AnyView(AuroraBackground(palette: auroraPalette)
+                .environment(\.accessibilityReduceMotion, true))
+        case .neonOrbit:
+            return AnyView(WatchGalleryPhotoPreview(source: .original(.icu, ready: originalThemeAssets.ready.contains(.icu)), symbol: icon))
+        case .firelight:
+            return AnyView(WatchGalleryPhotoPreview(source: .original(.fogata, ready: originalThemeAssets.ready.contains(.fogata)), symbol: icon))
+        case .ronin:
+            return AnyView(WatchGalleryPhotoPreview(source: .original(.ronin, ready: originalThemeAssets.ready.contains(.ronin)), symbol: icon))
+        case .glass:
+            return AnyView(WatchGalleryPhotoPreview(source: .glass(glassCustomPhoto.map { ObjectIdentifier($0) }), light: glassLightSelection))
+        case .system:
+            return AnyView(HStack(spacing: 0) {
+                Color(uiColor: UIColor.systemGroupedBackground.resolvedColor(with: UITraitCollection(userInterfaceStyle: .light)))
+                systemCharcoal
+            })
+        }
+    }
+
     private var settingsThemeRow: AnyView {
         let customChoices: [(WatchTheme, LocalizedStringKey, String)] = [
             (.lighthouse, "theme-lighthouse", "light.beacon.max"),
@@ -2189,7 +2321,8 @@ struct WatchView: View {
         // System always follows all custom choices, including future themes.
         let choices: [(WatchTheme, LocalizedStringKey, String)] = customChoices + [(.glass, "theme-glass", "photo"), (.system, "theme-system", "gearshape")]
         let options: [WatchLiquidChoice] = choices.map { value, title, icon in
-            WatchLiquidChoice(id: value.rawValue, title: Text(title), icon: icon, selected: theme == value) {
+            WatchLiquidChoice(id: value.rawValue, title: Text(title), icon: icon, selected: theme == value,
+                              preview: themeGalleryPreview(value, icon: icon)) {
                 themeSelection = value.rawValue
             }
         }
@@ -3302,13 +3435,20 @@ struct WatchView: View {
     }
 
 
-    // This is display-only: checkedIDs is the store's real, persisted completion
-    // order. Keep the sample bounded so a large catalog cannot flood the view.
+    // The latest real completions, in the store's order. A bounded lookup
+    // avoids building a dictionary for thousands of catalog records.
     private func checkRadar(_ progress: WatchStore.CheckProgress) -> some View {
         let ids = Array(progress.checkedIDs.suffix(6))
         let wanted = Set(ids)
-        let matching = store.apps.reduce(into: [String: TrackedApp]()) { result, app in
-            if wanted.contains(app.id), result[app.id] == nil { result[app.id] = app }
+        var matching = [String: TrackedApp]()
+        if !wanted.isEmpty {
+            for app in store.apps {
+                let id = app.id
+                if wanted.contains(id), matching[id] == nil {
+                    matching[id] = app
+                    if matching.count == wanted.count { break }
+                }
+            }
         }
         let first = max(0, progress.checkedIDs.count - ids.count)
         let markers = ids.enumerated().compactMap { offset, id -> IPACheckRadarMarker? in
@@ -3321,50 +3461,26 @@ struct WatchView: View {
             } else if isUpToDate(app), app.release.map({ app.comparison(with: $0) != .buildUnverified }) == true {
                 outcome = .current
             } else {
-                // Missing optional build metadata, or a tracked-only record, is
-                // not evidence of either an update or a fully verified match.
                 outcome = .neutral
             }
             return IPACheckRadarMarker(app: app, slot: (first + offset) % 6, outcome: outcome)
         }
 
-        let diameter: CGFloat = progress.active ? 146 : 118
         let fraction = min(1, max(0, Double(progress.overallCompleted) / Double(max(progress.overallTotal, 1))))
-        return HStack(spacing: 13) {
-            IPACheckRadar(markers: markers, active: progress.active && store.checkingAll,
-                          fraction: fraction, accent: themeAccent, diameter: diameter)
-                .frame(width: diameter, height: diameter)
-                .layoutPriority(1)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(progress.active ? LocalizedStringKey("checking") : LocalizedStringKey("refresh"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text(verbatim: "\(progress.completed)/\(progress.total)")
-                    .font(.title2.weight(.semibold))
-                    .monospacedDigit()
-                    .minimumScaleFactor(0.65)
-                    .lineLimit(1)
-                    .foregroundStyle(.primary)
-                if let latest = markers.last {
-                    Text(verbatim: latest.app.displayName)
-                        .font(.subheadline.weight(.medium))
-                        .lineLimit(2)
-                    if let key = latest.outcome.label {
-                        Label(LocalizedStringKey(key), systemImage: latest.outcome.symbol)
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(latest.outcome.tint(accent: themeAccent))
-                            .lineLimit(2)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .layoutPriority(2)
-        }
-        .padding(.vertical, 7)
-        // The original progressbar, counts, disclosures and errors below remain
-        // accessible and actionable; this duplicate visual is purely decorative.
-        .accessibilityHidden(true)
-        .allowsHitTesting(false)
+        // Home and Updates share this list; while another tab, sheet or editor
+        // covers the radar its animations have no work to do. The check itself
+        // continues independently, including background continuation.
+        let animate = progress.active && store.checkingAll && scenePhase == .active &&
+            (page == .apps || page == .updates) && presentation == nil &&
+            showcaseRoute == nil && !showAppFolderEditor && !presentingWhatsNew && !presentingSelfUpdate
+        return IPACheckRadarPanel(markers: markers, scanning: progress.active, active: animate,
+                                  fraction: fraction, completed: progress.completed,
+                                  total: progress.total, accent: themeAccent)
+            .padding(.vertical, 8)
+            // The original accessible progress, counts, disclosures and errors
+            // below still describe and control actual work.
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
     }
 
     @ViewBuilder
@@ -3405,11 +3521,18 @@ struct WatchView: View {
             } else if progress.total == 0 && progress.skippedIDs.isEmpty {
                 Text("check-no-apps").foregroundStyle(.secondary)
             } else {
-                let checked = progress.checkedIDs.compactMap { id in store.apps.first { $0.id == id } }
-                let failed = checked.filter { store.checkReviewReason($0) != nil }
-                let successful = checked.filter {
-                    app in store.errors[app.id] == nil && store.checkReviewReason(app) == nil && app.release != nil
+                let wanted = Set(progress.checkedIDs)
+                let known = store.apps.reduce(into: [String: TrackedApp]()) { result, app in
+                    if wanted.contains(app.id) { result[app.id] = app }
                 }
+                let checked = progress.checkedIDs.compactMap { known[$0] }
+                let missing = progress.checkedIDs.filter { known[$0] == nil }
+                let outcomes = checked.reduce(into: [String: WatchStore.CheckSummaryOutcome]()) { result, app in
+                    result[app.id] = store.checkSummaryOutcome(app)
+                }
+                let failed = checked.filter { outcomes[$0.id]?.failureReason != nil }
+                let informational = checked.filter { outcomes[$0.id]?.informationReason != nil }
+                let successful = checked.filter { outcomes[$0.id] == .successful }
                 let verifiedUpdates = successful.filter(\.hasUpdate).count
                 if !progress.checkedIDs.isEmpty {
                     checkRadar(progress)
@@ -3424,21 +3547,28 @@ struct WatchView: View {
                 }
                 Text("Successful checks: \(successful.count)")
                 let upToDate = successful.filter(isUpToDate).count
-                let buildUnverified = successful.filter { app in
-                    app.isInstalled && app.release.map { app.comparison(with: $0) == .buildUnverified } == true
-                }.sorted { $0.displayName.localizedStandardCompare($1.displayName) == .orderedAscending }
                 Text("Up to date: \(upToDate)")
                     .accessibilityIdentifier("ipa-watch-check-up-to-date")
-                if !buildUnverified.isEmpty {
-                    unverifiedBuildDisclosure(buildUnverified)
-                }
                 Button("Available updates: \(verifiedUpdates)") { page = .updates }
                     .buttonStyle(.borderless)
                 if !failed.isEmpty {
                     DisclosureGroup("\(failed.count) checks could not be verified") {
-                        ForEach(failed) { app in checkFailureRow(app, reason: store.checkReviewReason(app)) }
+                        ForEach(failed) { app in checkFailureRow(app, reason: outcomes[app.id]?.failureReason) }
                     }
                     .accessibilityIdentifier("ipa-watch-check-errors")
+                }
+                if !informational.isEmpty || !missing.isEmpty {
+                    DisclosureGroup {
+                        ForEach(informational) { app in
+                            checkInformationRow(name: app.displayName, reason: outcomes[app.id]?.informationReason ?? "comparison-unavailable")
+                        }
+                        ForEach(missing, id: \.self) { id in
+                            checkInformationRow(name: id, reason: "check-app-no-longer-tracked")
+                        }
+                    } label: {
+                        Text(verbatim: String(format: WatchLanguage.text("check-informational-count"), informational.count + missing.count))
+                    }
+                    .accessibilityIdentifier("ipa-watch-check-information")
                 }
                 if !skipped.isEmpty {
                     DisclosureGroup("\(skipped.count) checks skipped") {
@@ -3454,11 +3584,36 @@ struct WatchView: View {
             Text(verbatim: String(format: WatchLanguage.text("check-sources-finished"),
                                   progress.catalogsCompleted - progress.catalogsFailed, progress.catalogTotal))
                 .font(.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("ipa-watch-check-source-summary")
+            ForEach(progress.catalogFailures) { failure in checkCatalogFailureRow(failure) }
         }
         if let checked = store.lastSuccessfulCheck {
             LabeledContent("check-last-success", value: checked.formatted(date: .abbreviated, time: .shortened))
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func checkInformationRow(name: String, reason: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: name).font(.subheadline.weight(.medium))
+            Text(verbatim: WatchLanguage.text(reason)).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func checkCatalogFailureRow(_ failure: WatchStore.CheckCatalogFailure) -> some View {
+        let name = store.apps.first(where: { $0.catalogGroup != nil && $0.sourceURL == failure.url })?.catalogTitle
+            ?? failure.url.host ?? failure.url.absoluteString
+        return VStack(alignment: .leading, spacing: 4) {
+            Label { Text(verbatim: name) } icon: { Image(systemName: "exclamationmark.circle") }
+                .font(.subheadline.weight(.medium))
+            Text(verbatim: WatchLanguage.text(failure.reason))
+                .font(.caption).foregroundStyle(.secondary)
+            Text(verbatim: failure.url.absoluteString)
+                .font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("ipa-watch-check-source-failure-" + failure.url.absoluteString)
     }
 
     private func checkFailureRow(_ app: TrackedApp, reason: String? = nil) -> some View {
@@ -4443,7 +4598,11 @@ struct WatchView: View {
                 let pair = "\u{2066}" + current + " → " + next + "\u{2069}"
                 return Text("update") + Text(" ") + Text(pair)
             }
-            let status = app.isAppStoreSource && !app.comparesOfficialVersion ? "app-store-reference" : app.comparison(with: release).rawValue
+            let comparison = app.comparison(with: release)
+            if comparison == .buildUnverified {
+                return installed + Text(verbatim: WatchLanguage.text("check-version-matches"))
+            }
+            let status = app.isAppStoreSource && !app.comparesOfficialVersion ? "app-store-reference" : comparison.rawValue
             return installed + Text(LocalizedStringKey(status))
         }
         return installed + Text("unchecked-card")
@@ -6147,6 +6306,134 @@ private struct IPACheckRadarMarker: Identifiable {
     var id: String { app.id }
 }
 
+
+// A centered, full-width dial (up to 264pt on iPhone) followed by a bounded,
+// bottom-fed stream. The stream changes only when real checkedIDs change.
+private struct IPACheckRadarPanel: View {
+    let markers: [IPACheckRadarMarker]
+    let scanning: Bool
+    let active: Bool
+    let fraction: Double
+    let completed: Int
+    let total: Int
+    let accent: Color
+
+    private var maximumDiameter: CGFloat { scanning ? 264 : 204 }
+
+    var body: some View {
+        VStack(spacing: 13) {
+            GeometryReader { geometry in
+                let side = min(maximumDiameter, max(0, geometry.size.width))
+                if side >= 90 {
+                    IPACheckRadar(markers: markers, active: active, fraction: fraction,
+                                  accent: accent, diameter: side)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                }
+            }
+            .frame(height: maximumDiameter)
+
+            HStack(spacing: 8) {
+                Text(scanning ? LocalizedStringKey("checking") : LocalizedStringKey("refresh"))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(verbatim: "\(completed)/\(total)")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .center)
+
+            if scanning || !markers.isEmpty {
+                IPACheckRadarNameStream(markers: markers, scanning: scanning,
+                                        active: active, accent: accent)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+}
+
+private struct IPACheckRadarNameStream: View {
+    let markers: [IPACheckRadarMarker]
+    let scanning: Bool
+    let active: Bool
+    let accent: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+
+    private var shown: [IPACheckRadarMarker] { Array(markers.suffix(scanning ? 4 : 3)) }
+    private var animates: Bool { active && visible && scenePhase == .active && !reduceMotion }
+    private var rowHeight: CGFloat { 34 }
+    private var streamHeight: CGFloat {
+        CGFloat(scanning ? 4 : 3) * rowHeight + CGFloat(scanning ? 3 : 2) * 5
+    }
+
+    var body: some View {
+        VStack(spacing: 5) {
+            if shown.isEmpty {
+                Text("checking")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // As each actual result is appended its name enters from below.
+                // Identity remains the real app ID, so earlier results move up
+                // naturally and the oldest falls out of this bounded window.
+                ForEach(shown) { marker in
+                    nameRow(marker)
+                        .transition(animates
+                            ? .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                          removal: .move(edge: .top).combined(with: .opacity))
+                            : .identity)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: streamHeight, alignment: .bottom)
+        .clipped()
+        .animation(animates ? .easeOut(duration: 0.34) : nil, value: shown.map(\.id))
+        .onAppear { visible = true }
+        .onDisappear { visible = false }
+    }
+
+    private func nameRow(_ marker: IPACheckRadarMarker) -> some View {
+        let tint = marker.outcome.tint(accent: accent)
+        return HStack(spacing: 8) {
+            Image(systemName: marker.outcome.symbol)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(tint)
+                .frame(width: 19)
+            Text(verbatim: marker.app.displayName)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .layoutPriority(2)
+            Spacer(minLength: 4)
+            if let key = marker.outcome.label {
+                Text(LocalizedStringKey(key))
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(tint)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: rowHeight)
+        .background {
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(uiColor: .secondarySystemBackground).opacity(0.58))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(accent.opacity(0.12), lineWidth: 0.75)
+                }
+        }
+    }
+}
+
 private struct IPACheckRadar: View {
     let markers: [IPACheckRadarMarker]
     let active: Bool
@@ -6155,7 +6442,7 @@ private struct IPACheckRadar: View {
     let diameter: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var markerSize: CGFloat { diameter > 130 ? 26 : 22 }
+    private var markerSize: CGFloat { min(39, max(23, diameter * 0.145)) }
 
     var body: some View {
         ZStack {
@@ -6168,11 +6455,11 @@ private struct IPACheckRadar: View {
                 path.addLine(to: CGPoint(x: diameter - 9, y: diameter / 2))
             }
             .stroke(accent.opacity(0.22), lineWidth: 0.75)
-            ForEach(0..<3) { index in
+            ForEach(0..<4) { index in
+                let size = diameter * (0.21 + CGFloat(index) * 0.21)
                 Circle()
-                    .strokeBorder(accent.opacity(0.25), lineWidth: 0.85)
-                    .frame(width: diameter * (0.25 + CGFloat(index) * 0.25),
-                           height: diameter * (0.25 + CGFloat(index) * 0.25))
+                    .strokeBorder(accent.opacity(0.28), lineWidth: 0.9)
+                    .frame(width: size, height: size)
             }
             IPACheckRadarSweep(accent: accent, active: active)
                 .frame(width: diameter - 6, height: diameter - 6)
@@ -6184,9 +6471,9 @@ private struct IPACheckRadar: View {
                 .stroke(accent.opacity(0.88), style: StrokeStyle(lineWidth: 2.1, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 .padding(1.5)
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: fraction)
+                .animation(active && !reduceMotion ? .easeOut(duration: 0.22) : nil, value: fraction)
             Image(systemName: "dot.radiowaves.left.and.right")
-                .font(.system(size: diameter > 130 ? 19 : 15, weight: .semibold))
+                .font(.system(size: min(28, max(16, diameter * 0.105)), weight: .semibold))
                 .foregroundStyle(accent)
             markerLayer
                 .animation(active && !reduceMotion ? .easeOut(duration: 0.19) : nil,
@@ -6219,9 +6506,9 @@ private struct IPACheckRadar: View {
             }
             .overlay(alignment: .bottomTrailing) {
                 Image(systemName: marker.outcome.symbol)
-                    .font(.system(size: 10, weight: .bold))
+                    .font(.system(size: max(10, markerSize * 0.35), weight: .bold))
                     .foregroundStyle(tint)
-                    .padding(1)
+                    .padding(1.5)
                     .background(Circle().fill(Color(uiColor: .secondarySystemBackground)))
                     .offset(x: 3, y: 3)
             }
@@ -6233,22 +6520,43 @@ private struct IPACheckRadarSweep: View {
     let active: Bool
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var visible = false
+    @State private var cycleStarted = Date()
+    private let sweepPeriod: TimeInterval = 8.0
+
+    private var shouldSweep: Bool {
+        active && visible && scenePhase == .active && !reduceMotion
+    }
 
     var body: some View {
-        if active && scenePhase == .active && !reduceMotion {
-            TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
-                let time = context.date.timeIntervalSinceReferenceDate
-                let angle = time.truncatingRemainder(dividingBy: 2.8) / 2.8 * 360
-                Circle()
-                    .fill(AngularGradient(gradient: Gradient(stops: [
-                        .init(color: .clear, location: 0),
-                        .init(color: .clear, location: 0.73),
-                        .init(color: accent.opacity(0.09), location: 0.86),
-                        .init(color: accent.opacity(0.34), location: 0.995),
-                        .init(color: .clear, location: 1)
-                    ]), center: .center))
-                    .rotationEffect(.degrees(angle))
+        ZStack {
+            Color.clear
+            if shouldSweep {
+                // A single inexpensive gradient is the only per-frame view.
+                // App artwork, names/results and the parent list are outside it.
+                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                    let elapsed = max(0, context.date.timeIntervalSince(cycleStarted))
+                    let angle = elapsed.truncatingRemainder(dividingBy: sweepPeriod) / sweepPeriod * 360 - 90
+                    Circle()
+                        .fill(AngularGradient(gradient: Gradient(stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .clear, location: 0.71),
+                            .init(color: accent.opacity(0.08), location: 0.82),
+                            .init(color: accent.opacity(0.41), location: 0.985),
+                            .init(color: accent.opacity(0.6), location: 0.995),
+                            .init(color: .clear, location: 1)
+                        ]), center: .center))
+                        .rotationEffect(.degrees(angle))
+                }
             }
+        }
+        .onAppear {
+            cycleStarted = Date()
+            visible = true
+        }
+        .onDisappear { visible = false }
+        .onChange(of: shouldSweep) { enabled in
+            if enabled { cycleStarted = Date() }
         }
     }
 }

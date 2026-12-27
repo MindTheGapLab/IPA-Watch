@@ -6,6 +6,7 @@ struct WatchLiquidChoice: Identifiable {
     let icon: String
     var color: Color? = nil
     var selected = false
+    var preview: AnyView? = nil
     let action: () -> Void
 }
 
@@ -83,26 +84,17 @@ struct WatchLiquidThemeChooser: View {
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
-    // Uses the real existing theme choices; the selected live background is the preview.
+    // Every theme tile previews its own static artwork, without starting playback.
     private var gallery: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(themes) { choice in
                         Button { choice.action() } label: {
-                            VStack(spacing: 7) {
-                                Image(systemName: choice.icon)
-                                    .font(.title2.weight(.semibold))
-                                    .accessibilityHidden(true)
-                                choice.title
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(2)
-                                    .multilineTextAlignment(.center)
-                            }
-                            .foregroundStyle(.primary)
-                            .padding(7)
+                            galleryTile(choice)
                             .frame(width: 102, height: 78)
                             .background(Color.primary.opacity(choice.selected ? 0.13 : 0.045), in: RoundedRectangle(cornerRadius: 14))
+                            .clipShape(RoundedRectangle(cornerRadius: 14))
                             .overlay {
                                 RoundedRectangle(cornerRadius: 14)
                                     .strokeBorder(Color.primary.opacity(choice.selected ? 0.55 : 0.18), lineWidth: choice.selected ? 1.5 : 0.75)
@@ -127,6 +119,37 @@ struct WatchLiquidThemeChooser: View {
                 }
             }
             .accessibilityIdentifier("ipa-watch-theme-gallery")
+        }
+    }
+
+    @ViewBuilder private func galleryTile(_ choice: WatchLiquidChoice) -> some View {
+        if let preview = choice.preview {
+            ZStack(alignment: .bottom) {
+                preview
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .clipped()
+                    .accessibilityHidden(true)
+                choice.title
+                    .font(.caption2.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.horizontal, 3)
+                    .padding(.vertical, 3)
+                    .background(Color.black.opacity(0.72))
+            }
+        } else {
+            VStack(spacing: 7) {
+                Image(systemName: choice.icon)
+                    .font(.title2.weight(.semibold))
+                    .accessibilityHidden(true)
+                choice.title.font(.caption.weight(.semibold))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+            }
+            .foregroundStyle(.primary)
+            .padding(7)
         }
     }
 

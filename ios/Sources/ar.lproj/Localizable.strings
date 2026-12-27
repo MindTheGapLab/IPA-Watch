@@ -781,3 +781,12 @@
 "sign-motion-confirm" = "أكّد في iOS";
 "sign-motion-stopped" = "توقف";
 "sign-motion-skipped" = "تم التخطي";
+
+"check-source-empty" = "المصدر ما رجّع أي تطبيقات متوافقة. التطبيقات المحفوظة باقية.";
+"check-source-over-limit" = "حجم المصدر أكبر من الحد المدعوم. التطبيقات المحفوظة باقية.";
+"check-source-failure-unknown" = "فشل الفحص السابق ولم يتم حفظ السبب.";
+"check-review-ignored" = "تم تجاهل المراجعة باختيارك.";
+"check-tracked-no-installed-version" = "تتابع التطبيق بدون إصدار مثبت للمقارنة.";
+"check-app-no-longer-tracked" = "التطبيق غير موجود الآن في تطبيقاتي.";
+"check-informational-count" = "ملاحظات للفحص: %lld";
+"check-version-matches" = "الإصدار مطابق";

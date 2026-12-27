@@ -778,3 +778,12 @@
 "sign-motion-confirm" = "Confirm in iOS";
 "sign-motion-stopped" = "Stopped";
 "sign-motion-skipped" = "Skipped";
+
+"check-source-empty" = "The source returned no compatible entries. Existing apps were kept.";
+"check-source-over-limit" = "Source exceeds the supported catalog size. Existing apps were kept.";
+"check-source-failure-unknown" = "The previous check failed; the reason was not recorded.";
+"check-review-ignored" = "Review intentionally ignored.";
+"check-tracked-no-installed-version" = "Tracked for reference; no installed version to compare.";
+"check-app-no-longer-tracked" = "App no longer in My Apps.";
+"check-informational-count" = "%lld informational checks";
+"check-version-matches" = "Version matches";

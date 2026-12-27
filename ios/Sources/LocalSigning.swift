@@ -806,14 +806,25 @@ struct LocalSigningPage: View {
     }
 
     private var signingForm: some View {
-        Form {
-            identitySection
-            packageSection
-            appInfoSection
-            actionSection
-            setupSections
+        ScrollViewReader { proxy in
+            Form {
+                identitySection
+                packageSection
+                appInfoSection
+                actionSection
+                setupSections
+            }
+            .onChange(of: signingMotion?.id) { _ in
+                guard let motion = signingMotion else { return }
+                // UI only: bring the replaced action into view.
+                let slot = motion.exportOnly ? "ipa-watch-signing-export-slot" : "ipa-watch-signing-install-slot"
+                Task { @MainActor in
+                    await Task.yield()
+                    guard signingMotion?.id == motion.id else { return }
+                    proxy.scrollTo(slot, anchor: .center)
+                }
+            }
         }
-
     }
 
     private func signingIcon(_ symbol: String, size: CGFloat = 48) -> some View {
@@ -1051,6 +1062,33 @@ struct LocalSigningPage: View {
 #endif
     }
 
+    // Replaces the exact tapped action row, not a second row below it.
+    private func signingMotionActionCard(_ motion: IPAWatchSigningMotion) -> some View {
+        VStack(spacing: 8) {
+            IPAWatchSigningMotionRail(motion: motion, localInput: motion.localInput, hasPackage: hasPackage)
+                .accessibilityIdentifier("ipa-watch-signing-journey")
+            HStack(spacing: 8) {
+                if let phase {
+                    ProgressView().controlSize(.small).accessibilityHidden(true)
+                    Text(phase).font(.footnote).foregroundStyle(.secondary)
+                } else if let status {
+                    Text(status).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                }
+                Spacer(minLength: 4)
+                if !inProgress && motion.outcome != .handingOff {
+                    Button("done") { signingMotion = nil }
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("ipa-watch-signing-journey-dismiss")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity)
+        .background(Color.accentColor.opacity(0.08), in: RoundedRectangle(cornerRadius: 14))
+        .overlay { RoundedRectangle(cornerRadius: 14).strokeBorder(Color.accentColor.opacity(0.25), lineWidth: 1) }
+        .accessibilityIdentifier("ipa-watch-signing-journey-action-card")
+    }
+
     @ViewBuilder private var actionSection: some View {
         Section {
             Toggle("local-sign-authorization", isOn: $hasPermission)
@@ -1061,23 +1099,29 @@ struct LocalSigningPage: View {
                 Text("local-paired-active-method").font(.caption).foregroundStyle(.secondary)
             }
 #endif
-            Button {
-                guard installTransport != .unavailable else {
-                    needsInstallSetup = true
-                    status = "local-paired-needs-setup"
-                    return
+            if let motion = signingMotion, !motion.exportOnly {
+                signingMotionActionCard(motion)
+                    .id("ipa-watch-signing-install-slot")
+            } else {
+                Button {
+                    guard installTransport != .unavailable else {
+                        needsInstallSetup = true
+                        status = "local-paired-needs-setup"
+                        return
+                    }
+                    needsInstallSetup = false
+                    start()
+                } label: {
+                    Label("local-sign-install", systemImage: "signature")
+                        .font(.headline)
+                        .frame(maxWidth: .infinity, minHeight: 30)
                 }
-                needsInstallSetup = false
-                start()
-            } label: {
-                Label("local-sign-install", systemImage: "signature")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity, minHeight: 30)
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                .accessibilityIdentifier("ipa-watch-local-sign-run")
+                .id("ipa-watch-signing-install-slot")
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-            .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
-            .accessibilityIdentifier("ipa-watch-local-sign-run")
 #elseif IPA_WATCH_PRIVATE_INSTALL_TRIAL
             if let trialHost = PrivateInstallTrial.configuredHost {
                 SecureField("private-install-invite", text: $trialInvite)
@@ -1101,10 +1145,14 @@ struct LocalSigningPage: View {
                 Text("local-sign-install-unavailable")
             }
 #else
-            if SigningInstallHandoff.configured != nil {
+            if let motion = signingMotion, !motion.exportOnly {
+                signingMotionActionCard(motion)
+                    .id("ipa-watch-signing-install-slot")
+            } else if SigningInstallHandoff.configured != nil {
                 Button("local-sign-install") { confirmDelivery = true }
                     .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
                     .accessibilityIdentifier("ipa-watch-local-sign-run")
+                    .id("ipa-watch-signing-install-slot")
             } else {
                 Button("local-sign-install") {}
                     .disabled(true)
@@ -1113,13 +1161,16 @@ struct LocalSigningPage: View {
             }
 #endif
             if source == nil {
-                Button("local-sign-export") { start(exportOnly: true) }
-                    .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
-                    .accessibilityIdentifier("ipa-watch-local-sign-export")
+                if let motion = signingMotion, motion.exportOnly {
+                    signingMotionActionCard(motion)
+                        .id("ipa-watch-signing-export-slot")
+                } else {
+                    Button("local-sign-export") { start(exportOnly: true) }
+                        .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                        .accessibilityIdentifier("ipa-watch-local-sign-export")
+                        .id("ipa-watch-signing-export-slot")
+                }
             }
-            IPAWatchSigningMotionRail(motion: signingMotion, localInput: source == nil, hasPackage: hasPackage)
-                .padding(.vertical, 8)
-                .accessibilityIdentifier("ipa-watch-signing-journey")
             if let phase { ProgressView(phase) }
             if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
 #if IPA_WATCH_DIRECT_SCAN && IPA_WATCH_ONDEVICE_INSTALL
