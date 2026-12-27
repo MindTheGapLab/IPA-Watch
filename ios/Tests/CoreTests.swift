@@ -224,7 +224,7 @@ final class CoreTests: XCTestCase {
     func testWatchThemeIncludesLighthouse() {
         let themes = WatchTheme.allCases
         XCTAssertTrue(themes.contains(.lighthouse), "WatchTheme should include lighthouse case")
-        XCTAssertEqual(themes, [.system, .aurora, .snow, .lighthouse, .glass, .neonOrbit])
+        XCTAssertEqual(themes, [.system, .aurora, .snow, .lighthouse, .glass, .neonOrbit, .firelight, .ronin])
         XCTAssertEqual(WatchTheme.neonOrbit.rawValue, "neonOrbit")
         XCTAssertEqual(WatchTheme.lighthouse.rawValue, "lighthouse")
     }
@@ -240,6 +240,8 @@ final class CoreTests: XCTestCase {
     func testGlassIsAStandalonePersistedTheme() {
         XCTAssertEqual(WatchView.resolveTheme(selection: "glass", legacyAuroraEnabled: true), .glass)
         XCTAssertEqual(WatchView.resolveTheme(selection: "neonOrbit", legacyAuroraEnabled: true), .neonOrbit)
+        XCTAssertEqual(WatchView.resolveTheme(selection: "firelight", legacyAuroraEnabled: true), .firelight)
+        XCTAssertEqual(WatchView.resolveTheme(selection: "ronin", legacyAuroraEnabled: true), .ronin)
         XCTAssertEqual(WatchView.resolveTheme(selection: "lighthouse", legacyAuroraEnabled: false), .lighthouse)
         XCTAssertEqual(WatchView.resolveTheme(selection: "", legacyAuroraEnabled: true), .aurora)
     }
@@ -947,5 +949,21 @@ extension CoreTests {
         XCTAssertEqual(selected, ["org.example.second", "org.example.catalog", "org.example.third"])
         XCTAssertEqual(InventoryScanSelection.toggleVisible(selected, visibleIDs: visible), previous)
         XCTAssertFalse(InventoryScanSelection.selectableIDs(records, tracked: tracked).contains("org.example.first"))
+
+        let u = try XCTUnwrap(URL(string: "https://example.com/package.ipa"))
+        var verified = Release(tag: "1.0", url: u, assets: [])
+        verified.verifiedPackage = VerifiedPackage(bundleID: "org.example.second", version: "1.0", build: "1", assetURL: u)
+        let github = TrackedApp(repo: "example/app", installed: "1.0", latest: verified, provider: .github)
+        var imported = TrackedApp(repo: "", installed: "1.0", latest: nil, provider: .ipa, name: "Imported")
+        imported.importedBundleId = " ORG.EXAMPLE.THIRD "
+        let explicit = TrackedApp(repo: "example/other", installed: "1.0", latest: verified, provider: .github,
+                                  bundleId: "org.example.explicit")
+        let possibleCatalog = TrackedApp(repo: "", installed: "", latest: verified, provider: .source)
+        XCTAssertEqual(InventoryScanSelection.trackedBundleIDs([github, imported]), ["org.example.second", "org.example.third"])
+        XCTAssertEqual(InventoryScanSelection.trackedBundleIDs([explicit]), ["org.example.explicit"])
+        XCTAssertTrue(InventoryScanSelection.trackedBundleIDs([possibleCatalog]).isEmpty)
+        XCTAssertEqual(InventoryScanSelection.visibleEntries(records, tracked: InventoryScanSelection.trackedBundleIDs([github, imported]),
+                                                             query: "", untrackedOnly: true).map(\.bundleId),
+                       ["org.example.first", "org.example.catalog"])
     }
 }

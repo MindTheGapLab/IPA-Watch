@@ -418,3 +418,5 @@
 "inventory-not-tracked" = "未追跡";
 "inventory-already-tracked" = "追跡済み";
 "inventory-clear-search" = "検索をクリア";
+"theme-firelight" = "焚き火";
+"theme-ronin" = "浪人";

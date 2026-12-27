@@ -418,3 +418,5 @@
 "inventory-not-tracked" = "Nicht verfolgt";
 "inventory-already-tracked" = "Bereits verfolgt";
 "inventory-clear-search" = "Suche löschen";
+"theme-firelight" = "Feuerlicht";
+"theme-ronin" = "Ronin";

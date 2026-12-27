@@ -786,7 +786,7 @@ bool ZBundle::SignFolder(list<ZSignAsset>* pSignAssets,
 bool ZBundle::SignExplicitTargets(const std::map<string, ZSignAsset*>& assets, const string& folder)
 {
     auto root = assets.find("/");
-    if (root == assets.end() || !root->second || assets.size() < 2 || assets.size() > 12) return false;
+    if (root == assets.end() || !root->second || assets.empty() || assets.size() > 12) return false;
     m_pExplicitTargets = &assets;
     m_explicitTargetsSeen.clear();
     bool result = SignFolder(root->second, folder, "", "", "", {}, {}, true, false, false, false);

@@ -35,6 +35,11 @@ enum WidgetSigningOperation {
         return try .init(path: path.path, plist: plist(verified))
     }
 
+    static func explicitBundleID(for profile: URL) throws -> String? {
+        let scope = try loadProfile(profile).diagnosticScope
+        return WidgetSigningPlan.validBundleIdentifier(scope) ? scope : nil
+    }
+
     private static func readTarget(_ root: URL, path: String) throws -> (WidgetSigningPlan.Target, URL) {
         let folder = path == "/" ? root : root.appendingPathComponent(path, isDirectory: true)
         let info = try plist(boundedData(folder.appendingPathComponent("Info.plist"), limit: 524_288))
@@ -56,9 +61,20 @@ enum WidgetSigningOperation {
     }
 
     static func sign(app: URL, widgetPaths: [String], identity: URL, password: String,
-                     primary: URL, additional: [URL], workspace: URL) throws {
-        let base = try readTarget(app, path: "/")
-        let widgets = try widgetPaths.sorted().map { try readTarget(app, path: $0) }
+                     primary: URL, additional: [URL], workspace: URL, replacementBundleID: String? = nil) throws {
+        let originalBase = try readTarget(app, path: "/")
+        let originalWidgets = try widgetPaths.sorted().map { try readTarget(app, path: $0) }
+        let base: (WidgetSigningPlan.Target, URL)
+        let widgets: [(WidgetSigningPlan.Target, URL)]
+        if let replacementBundleID {
+            base = (try WidgetSigningPlan.retarget(originalBase.0, originalRoot: originalBase.0.bundleID, replacementRoot: replacementBundleID), originalBase.1)
+            widgets = try originalWidgets.map {
+                (try WidgetSigningPlan.retarget($0.0, originalRoot: originalBase.0.bundleID, replacementRoot: replacementBundleID), $0.1)
+            }
+        } else {
+            base = originalBase
+            widgets = originalWidgets
+        }
         guard let cert = Zsign.localP12Certificate(identity.path, password: password) else { throw WidgetSigningError.invalidIdentity }
         let now = Date()
         let selected = try loadProfile(primary)
@@ -84,11 +100,28 @@ enum WidgetSigningOperation {
         let plan: [WidgetSigningPlan.Selection]
         do {
             plan = try WidgetSigningPlan.match(root: base.0, widgets: widgets.map { $0.0 }, primary: main,
-                                               extra: more, certificate: cert, now: now)
+                                               extra: more, certificate: cert, now: now, allowRootOnly: replacementBundleID != nil)
         } catch WidgetSigningPlan.Failure.ambiguousProfile {
             throw WidgetSigningError.ambiguousProfile
         } catch WidgetSigningPlan.Failure.unauthorizedEntitlement {
             throw WidgetSigningError.permissions(base.0.bundleID)
+        }
+        // Only modify the private staging copy after every target has passed
+        // Apple profile, identity, and entitlement preflight.
+        if replacementBundleID != nil {
+            let originals = [originalBase.0] + originalWidgets.map { $0.0 }
+            guard originals.count == plan.count else { throw WidgetSigningError.layout }
+            for (index, row) in plan.enumerated() {
+                let original = originals[index]
+                guard original.path == row.target.path else { throw WidgetSigningError.layout }
+                let folder = row.target.path == "/" ? app : app.appendingPathComponent(row.target.path, isDirectory: true)
+                let infoURL = folder.appendingPathComponent("Info.plist")
+                var info = try plist(boundedData(infoURL, limit: 524_288))
+                guard info["CFBundleIdentifier"] as? String == original.bundleID else { throw WidgetSigningError.layout }
+                info["CFBundleIdentifier"] = row.target.bundleID
+                let output = try PropertyListSerialization.data(fromPropertyList: info, format: .binary, options: 0)
+                try output.write(to: infoURL, options: [.atomic, .completeFileProtection])
+            }
         }
         let plistPaths = try plan.enumerated().map { index, row in
             let file = workspace.appendingPathComponent("SigningTarget-\(index).plist")
@@ -104,7 +137,9 @@ enum WidgetSigningOperation {
             let actual = try boundedData(folder.appendingPathComponent("embedded.mobileprovision"), limit: 4 * 1024 * 1024)
             let expected = try boundedData(URL(fileURLWithPath: row.profile.path), limit: 4 * 1024 * 1024)
             let signed = try WidgetSignedExecutable.read(index == 0 ? base.1 : widgets[index - 1].1)
-            guard actual == expected, NSDictionary(dictionary: row.entitlements).isEqual(to: signed),
+            let finalInfo = try plist(boundedData(folder.appendingPathComponent("Info.plist"), limit: 524_288))
+            guard finalInfo["CFBundleIdentifier"] as? String == row.target.bundleID,
+                  actual == expected, NSDictionary(dictionary: row.entitlements).isEqual(to: signed),
                   FileManager.default.isReadableFile(atPath: folder.appendingPathComponent("_CodeSignature/CodeResources").path)
             else { throw WidgetSigningError.verification }
         }

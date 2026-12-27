@@ -137,8 +137,37 @@ enum WidgetSigningPlan {
         return x == y
     }
 
-    static func match(root: Target, widgets: [Target], primary: Profile, extra: [Profile], certificate: Data, now: Date = Date()) throws -> [Selection] {
-        guard !widgets.isEmpty, widgets.count < maxTargets,
+    static func retarget(_ target: Target, originalRoot: String, replacementRoot: String) throws -> Target {
+        guard validBundleIdentifier(originalRoot), validBundleIdentifier(replacementRoot),
+              validBundleIdentifier(target.bundleID) else { throw Failure.unsupportedLayout }
+        let next: String
+        if target.path == "/" {
+            guard target.bundleID == originalRoot else { throw Failure.unsupportedLayout }
+            next = replacementRoot
+        } else {
+            guard target.bundleID.hasPrefix(originalRoot + ".") else { throw Failure.unsupportedLayout }
+            next = replacementRoot + String(target.bundleID.dropFirst(originalRoot.count))
+        }
+        guard validBundleIdentifier(next) else { throw Failure.unsupportedLayout }
+        var entitlements = target.originalEntitlements
+        if let value = entitlements["application-identifier"] {
+            guard let oldID = value as? String else { throw Failure.unauthorizedEntitlement }
+            let parts = oldID.split(separator: ".", maxSplits: 1)
+            guard parts.count == 2, validIdentityPrefix(String(parts[0])),
+                  parts[1] == Substring(target.bundleID) else { throw Failure.unauthorizedEntitlement }
+            let newID = String(parts[0]) + "." + next
+            entitlements["application-identifier"] = newID
+            if let groups = entitlements["keychain-access-groups"] as? [String] {
+                entitlements["keychain-access-groups"] = groups.map { $0 == oldID ? newID : $0 }
+            }
+        }
+        // Other entitlements, including app groups, remain intact and must be
+        // granted by the chosen Apple profile. Nothing is silently stripped.
+        return Target(path: target.path, bundleID: next, originalEntitlements: entitlements)
+    }
+
+    static func match(root: Target, widgets: [Target], primary: Profile, extra: [Profile], certificate: Data, now: Date = Date(), allowRootOnly: Bool = false) throws -> [Selection] {
+        guard (allowRootOnly || !widgets.isEmpty), widgets.count < maxTargets,
               root.path == "/", validBundleIdentifier(root.bundleID),
               Set(([root] + widgets).map(\.bundleID)).count == widgets.count + 1,
               Set(widgets.map(\.path)).count == widgets.count else { throw Failure.unsupportedLayout }

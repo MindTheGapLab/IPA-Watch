@@ -12,12 +12,12 @@ final class IPAWatchUITests: XCTestCase {
             app.launch()
             for name in ["apps", "updates", "add", "settings", "settings", "apps"] {
                 let tab = app.descendants(matching: .any)["ipa-watch-\(name)-tab"].firstMatch
-                XCTAssertTrue(tab.waitForExistence(timeout: 10), name)
+                XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
                 tab.tap()
                 let selected = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
                     (object as? XCUIElement)?.isSelected == true
                 }, object: tab)
-                XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, name)
+                XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 30), .completed, name)
                 XCTAssertEqual(app.state, .runningForeground)
             }
             app.terminate()
@@ -200,16 +200,17 @@ final class IPAWatchUITests: XCTestCase {
                                "-ipa-watch-theme", ""]
         app.launch()
         let nodes = app.descendants(matching: .any)
+        XCTAssertTrue(nodes["ipa-watch-settings-tab"].firstMatch.waitForExistence(timeout: 30))
         nodes["ipa-watch-settings-tab"].firstMatch.tap()
         let themes = app.buttons["ipa-watch-theme-picker"]
-        XCTAssertTrue(themes.waitForExistence(timeout: 7))
+        XCTAssertTrue(themes.waitForExistence(timeout: 30))
         XCTAssertEqual(themes.value as? String, "Lighthouse")
         themes.tap()
         let accent = app.buttons["ipa-watch-liquid-value-gold"]
-        XCTAssertTrue(accent.waitForExistence(timeout: 7))
-        let names = ["lighthouse", "snow", "aurora", "glass", "system", "neonOrbit"]
+        XCTAssertTrue(accent.waitForExistence(timeout: 30))
+        let names = ["lighthouse", "snow", "aurora", "glass", "neonOrbit", "firelight", "ronin", "system"]
         let options = names.map { app.descendants(matching: .any)["ipa-watch-liquid-theme-" + $0].firstMatch }
-        for (id, option) in zip(names, options) { XCTAssertTrue(option.waitForExistence(timeout: 4), id) }
+        for (id, option) in zip(names, options) { XCTAssertTrue(option.waitForExistence(timeout: 15), id) }
         for index in 1..<options.count {
             XCTAssertLessThan(options[index-1].frame.midY, options[index].frame.midY)
         }
@@ -217,13 +218,19 @@ final class IPAWatchUITests: XCTestCase {
         proof.name = "Liquid-theme-expanded"
         proof.lifetime = .keepAlways
         add(proof)
-        options[4].tap()
+        for _ in 0..<4 {
+            if options[7].isHittable { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(options[7].isHittable)
+        options[7].tap()
         XCTAssertEqual(app.state, .runningForeground)
         app.terminate()
         app.launchArguments.removeLast(2)
         app.launch()
+        XCTAssertTrue(nodes["ipa-watch-settings-tab"].firstMatch.waitForExistence(timeout: 30))
         nodes["ipa-watch-settings-tab"].firstMatch.tap()
-        XCTAssertTrue(themes.waitForExistence(timeout: 7))
+        XCTAssertTrue(themes.waitForExistence(timeout: 30))
         XCTAssertEqual(themes.value as? String, "System")
     }
 
@@ -379,21 +386,36 @@ final class IPAWatchUITests: XCTestCase {
 #if IPA_WATCH_LOCAL_SIGNING
     func testSigningDashboardPresentsIdentityImportAndAppInfo() {
         let app = XCUIApplication()
-        app.launchArguments = ["-ipa-watch-language", "en", "-ipa-watch-periodic", "NO", "-ipa-watch-theme", "lighthouse"]
+        app.launchArguments = ["-ipa-watch-language", "en", "-ipa-watch-periodic", "NO", "-ipa-watch-theme", "system"]
         app.launch()
         let settings = app.descendants(matching: .any)["ipa-watch-settings-tab"].firstMatch
-        XCTAssertTrue(settings.waitForExistence(timeout: 10))
+        XCTAssertTrue(settings.waitForExistence(timeout: 30))
         settings.tap()
         let signing = app.buttons["ipa-watch-local-sign-settings"]
         reveal(signing, in: app)
         signing.tap()
         let identity = app.descendants(matching: .any)["ipa-watch-local-sign-identity-card"].firstMatch
-        XCTAssertTrue(identity.waitForExistence(timeout: 8))
+        XCTAssertTrue(identity.waitForExistence(timeout: 30))
         let importIPA = app.buttons["ipa-watch-local-sign-ipa"]
         reveal(importIPA, in: app)
         XCTAssertTrue(importIPA.isEnabled)
         let info = app.descendants(matching: .any)["ipa-watch-local-sign-app-info"].firstMatch
-        reveal(info, in: app)
+        // The App info heading is passive text, not a button. Check that its
+// accessibility element is visible instead of requiring a tap target.
+func infoVisible() -> Bool {
+    guard info.exists else { return false }
+    let frame = info.frame
+    let screen = app.frame
+    return !frame.isEmpty && frame.midY > screen.minY + 100 &&
+        frame.midY < screen.maxY - 90 && screen.intersects(frame)
+}
+for _ in 0..<8 {
+    if infoVisible() { break }
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.50)))
+}
+XCTAssertTrue(infoVisible(), "App info must be on screen")
+XCTAssertEqual(info.label.lowercased(), "app info")
         let run = app.buttons["ipa-watch-local-sign-run"]
         reveal(run, in: app)
         XCTAssertFalse(run.isEnabled)

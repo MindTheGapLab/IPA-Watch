@@ -418,3 +418,5 @@
 "inventory-not-tracked" = "추적 안 함";
 "inventory-already-tracked" = "이미 추적 중";
 "inventory-clear-search" = "검색 지우기";
+"theme-firelight" = "모닥불";
+"theme-ronin" = "로닌";

@@ -418,3 +418,5 @@
 "inventory-not-tracked" = "Sin seguimiento";
 "inventory-already-tracked" = "Ya en seguimiento";
 "inventory-clear-search" = "Borrar búsqueda";
+"theme-firelight" = "Fogata";
+"theme-ronin" = "Ronin";

@@ -685,3 +685,13 @@
 "inventory-not-tracked" = "غير متابَعة";
 "inventory-already-tracked" = "متابَع بالفعل";
 "inventory-clear-search" = "مسح البحث";
+"theme-firelight" = "وهج النار";
+
+"local-sign-invalid-bundle-id" = "أدخل معرّف تطبيق صالحًا يسمح به البروفايل.";
+"local-sign-edit-bundle-id" = "معرّف تطبيق جديد (اختياري)";
+"local-sign-use-profile-id" = "استخدم معرّف البروفايل";
+"local-sign-keep-original-id" = "احتفظ بالمعرّف الأصلي";
+"local-sign-bundle-id-help" = "قد يُثبّت المعرّف المختلف التطبيق كنسخة منفصلة دون بياناته السابقة. يجب تطابق جميع البروفايلات والصلاحيات.";
+"local-sign-profile-id-wildcard" = "لا يحتوي البروفايل على معرّف محدد واحد. أدخل معرّفًا مسموحًا.";
+"local-sign-profile-id-invalid" = "تعذر التحقق من معرّف البروفايل.";
+"theme-ronin" = "رونين";

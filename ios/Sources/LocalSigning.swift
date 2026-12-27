@@ -20,6 +20,7 @@ enum LocalSigningFailure: String, Error {
     case setup = "local-sign-engine-setup-failed"
     case engine = "local-sign-engine-execution-failed"
     case verification = "local-sign-output-verification-failed"
+    case invalidBundleID = "local-sign-invalid-bundle-id"
     case export = "local-sign-export-failed"
 }
 
@@ -29,6 +30,7 @@ struct LocalSigningOperation: Sendable {
     let profile: URL
     let password: String
     let expectedBundleID: String?
+    var replacementBundleID: String? = nil
 
     private static let queue = DispatchQueue(label: "org.ipawatch.app.local-signing", qos: .userInitiated)
     private static let maximumExpandedBytes: UInt64 = 1024 * 1024 * 1024
@@ -149,13 +151,19 @@ struct LocalSigningOperation: Sendable {
         else { throw LocalSigningFailure.archive }
 
 #if IPA_WATCH_WIDGET_SIGNING
-        if !widgetPaths.isEmpty {
+        if let requested = replacementBundleID, !WidgetSigningPlan.validBundleIdentifier(requested) {
+            throw LocalSigningFailure.invalidBundleID
+        }
+        let changedID: String? = replacementBundleID.flatMap { $0 == bundle ? nil : $0 }
+        let didSignWidgets = !widgetPaths.isEmpty || changedID != nil
+        if didSignWidgets {
             try WidgetSigningOperation.sign(app: app, widgetPaths: Array(widgetPaths), identity: certificate,
                                             password: password, primary: profile,
-                                            additional: WidgetProfileStore.paths(), workspace: working)
+                                            additional: WidgetProfileStore.paths(), workspace: working,
+                                            replacementBundleID: changedID)
         }
-        let didSignWidgets = !widgetPaths.isEmpty
 #else
+        if replacementBundleID != nil { throw LocalSigningFailure.invalidBundleID }
         let didSignWidgets = false
 #endif
         if !didSignWidgets {
@@ -510,6 +518,8 @@ struct LocalSigningPage: View {
     @State private var confirmSave = false
     private let keychain = SigningIdentityKeychain()
     @State private var hasPermission = false
+    @State private var replacementBundleID = ""
+    @State private var bundleMessage: LocalizedStringKey?
     @State private var phase: LocalizedStringKey?
     @State private var status: LocalizedStringKey?
     @State private var file: URL?
@@ -643,9 +653,59 @@ struct LocalSigningPage: View {
                 Spacer(minLength: 0)
             }
             .padding(.vertical, 6)
+#if IPA_WATCH_WIDGET_SIGNING
+            if hasPackage {
+                TextField("local-sign-edit-bundle-id", text: $replacementBundleID)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.asciiCapable)
+                    .accessibilityIdentifier("ipa-watch-local-sign-bundle-id")
+                    .disabled(inProgress)
+                Button("local-sign-use-profile-id", action: fillProfileBundleID)
+                    .accessibilityIdentifier("ipa-watch-local-sign-profile-bundle-id")
+                    .disabled(!hasSigningIdentity || inProgress)
+                if !replacementBundleID.isEmpty {
+                    Button("local-sign-keep-original-id") { replacementBundleID = ""; bundleMessage = nil }
+                        .disabled(inProgress)
+                    Text("local-sign-bundle-id-help").font(.caption).foregroundStyle(.secondary)
+                }
+                if let bundleMessage { Text(bundleMessage).font(.caption).foregroundStyle(.secondary) }
+            }
+#endif
         }
         .listRowBackground(rowBackdrop)
     }
+
+#if IPA_WATCH_WIDGET_SIGNING
+    // Read only the Apple-verified profile's explicit App ID. The actual
+    // signing operation independently validates certificate and permissions.
+    private func fillProfileBundleID() {
+        bundleMessage = nil
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("IPAWatchProfilePreview-" + UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        do {
+            let url: URL
+            if useSaved && savedName != nil {
+                guard let identity = try keychain.load() else { throw LocalSigningFailure.identity }
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false,
+                                                        attributes: [.protectionKey: FileProtectionType.complete,
+                                                                     .posixPermissions: 0o700])
+                url = directory.appendingPathComponent("Profile.mobileprovision")
+                try identity.profile.write(to: url, options: [.atomic, .completeFileProtection])
+            } else if let selected = inputs[.profile] {
+                url = selected
+            } else { throw LocalSigningFailure.identity }
+            guard let exact = try WidgetSigningOperation.explicitBundleID(for: url) else {
+                bundleMessage = "local-sign-profile-id-wildcard"
+                return
+            }
+            replacementBundleID = exact
+        } catch {
+            bundleMessage = "local-sign-profile-id-invalid"
+        }
+    }
+#endif
 
     @ViewBuilder private var identitySection: some View {
         Section {
@@ -911,6 +971,7 @@ struct LocalSigningPage: View {
             }
             discardOutput()
             inputs[kind] = target
+            if kind == .ipa { replacementBundleID = ""; bundleMessage = nil }
             chosenNames[kind] = selected.lastPathComponent
             fileMessage = nil
             status = nil
@@ -1073,6 +1134,14 @@ struct LocalSigningPage: View {
         discardOutput()
         let localIPA = inputs[.ipa]
         let chosen = source
+        let trimmedBundleID = replacementBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let overrideID: String? = trimmedBundleID.isEmpty ? nil : trimmedBundleID
+#if IPA_WATCH_WIDGET_SIGNING
+        if let overrideID, !WidgetSigningPlan.validBundleIdentifier(overrideID) {
+            status = "local-sign-invalid-bundle-id"
+            return
+        }
+#endif
         let manualCertificate = inputs[.certificate]
         let manualProfile = inputs[.profile]
         let saved = useSaved && savedName != nil
@@ -1127,7 +1196,8 @@ struct LocalSigningPage: View {
                     secret = typedPassword
                 }
                 let operation = LocalSigningOperation(ipa: ipa, certificate: certificate, profile: profile,
-                                                     password: secret, expectedBundleID: chosen?.bundleID)
+                                                     password: secret, expectedBundleID: chosen?.bundleID,
+                                                     replacementBundleID: overrideID)
                 let signed = try await operation.run()
                 if exportOnly {
                     file = signed
@@ -1136,7 +1206,7 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_ONDEVICE_INSTALL
                     phase = "local-sign-preparing-install"
                     do {
-                        let launch = try await LoopbackInstallCoordinator.shared.start(signedIPA: signed, expectedBundleID: chosen?.bundleID)
+                        let launch = try await LoopbackInstallCoordinator.shared.start(signedIPA: signed, expectedBundleID: overrideID ?? chosen?.bundleID)
                         openURL(launch) { accepted in
                             status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
                         }

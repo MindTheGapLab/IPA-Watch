@@ -104,6 +104,39 @@ final class WidgetSigningPlanTests: XCTestCase {
         XCTAssertTrue(wildcard.allows(app.bundleID, cert: cert, now: date))
     }
 
+    func testAuthorizedBundleIDRetargetingPreservesEntitlementChecks() throws {
+        let oldID = "org.ipawatch.fixture"
+        let newID = "org.ipawatch.sandbox"
+        let original = WidgetSigningPlan.Target(path: "/", bundleID: oldID,
+            originalEntitlements: ["application-identifier": team + "." + oldID,
+                                   "com.apple.security.application-groups": ["group.fixture.shared"]])
+        let root = try WidgetSigningPlan.retarget(original, originalRoot: oldID, replacementRoot: newID)
+        XCTAssertEqual(root.bundleID, newID)
+        let correct = try profile(newID, ["group.fixture.shared", "group.extra"])
+        let result = try WidgetSigningPlan.match(root: root, widgets: [], primary: correct, extra: [],
+                                                 certificate: cert, now: date, allowRootOnly: true)
+        XCTAssertEqual(result.count, 1)
+        XCTAssertEqual(result.first?.entitlements["application-identifier"] as? String, team + "." + newID)
+        XCTAssertEqual(result.first?.entitlements["com.apple.security.application-groups"] as? [String], ["group.fixture.shared"])
+        XCTAssertThrowsError(try WidgetSigningPlan.match(root: root, widgets: [], primary: profile(oldID, ["group.fixture.shared"]),
+                                                        extra: [], certificate: cert, now: date, allowRootOnly: true))
+        XCTAssertThrowsError(try WidgetSigningPlan.match(root: root, widgets: [], primary: profile(newID, ["group.other"]),
+                                                        extra: [], certificate: cert, now: date, allowRootOnly: true))
+        XCTAssertThrowsError(try WidgetSigningPlan.match(root: root, widgets: [], primary: correct,
+                                                        extra: [], certificate: cert, now: date))
+        let renamedWidget = try WidgetSigningPlan.retarget(widget, originalRoot: oldID, replacementRoot: newID)
+        XCTAssertEqual(renamedWidget.bundleID, newID + ".widgets")
+        XCTAssertThrowsError(try WidgetSigningPlan.match(root: root, widgets: [renamedWidget], primary: correct,
+                                                        extra: [], certificate: cert, now: date, allowRootOnly: true))
+        XCTAssertEqual(try WidgetSigningPlan.match(root: root, widgets: [renamedWidget], primary: correct,
+                      extra: [profile(renamedWidget.bundleID, ["group.fixture.shared"])],
+                      certificate: cert, now: date, allowRootOnly: true).count, 2)
+        XCTAssertThrowsError(try WidgetSigningPlan.retarget(original, originalRoot: oldID, replacementRoot: "*"))
+        let malformed = WidgetSigningPlan.Target(path: "/", bundleID: oldID,
+            originalEntitlements: ["application-identifier": team + ".org.unrelated.app"])
+        XCTAssertThrowsError(try WidgetSigningPlan.retarget(malformed, originalRoot: oldID, replacementRoot: newID))
+    }
+
     func testUnauthorizedGroupAndUnrecognizedLayoutAreDenied() throws {
         XCTAssertThrowsError(try select([profile(widget.bundleID, ["group.other"])]))
         let irregular = WidgetSigningPlan.Target(path: "Other/Fixture.appex", bundleID: widget.bundleID, originalEntitlements: [:])

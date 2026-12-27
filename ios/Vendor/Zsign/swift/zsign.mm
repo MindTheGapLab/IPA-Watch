@@ -326,7 +326,7 @@ bool SignWithExplicitProfiles(NSString *app, NSString *key, NSString *pass,
                               NSArray<NSString *> *targetPaths, NSArray<NSString *> *profiles,
                               NSArray<NSString *> *entitlements) {
     NSUInteger n = targetPaths.count;
-    if (n < 2 || n > 12 || profiles.count != n || entitlements.count != n) return false;
+    if (n < 1 || n > 12 || profiles.count != n || entitlements.count != n) return false;
     std::list<ZSignAsset> owned;
     struct Release {
         std::list<ZSignAsset>& assets;

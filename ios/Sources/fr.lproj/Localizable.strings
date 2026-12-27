@@ -418,3 +418,5 @@
 "inventory-not-tracked" = "Non suivies";
 "inventory-already-tracked" = "Déjà suivie";
 "inventory-clear-search" = "Effacer la recherche";
+"theme-firelight" = "Feu de camp";
+"theme-ronin" = "Ronin";

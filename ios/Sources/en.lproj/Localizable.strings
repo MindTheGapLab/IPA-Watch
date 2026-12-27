@@ -682,3 +682,13 @@
 "inventory-not-tracked" = "Not tracked";
 "inventory-already-tracked" = "Already tracked";
 "inventory-clear-search" = "Clear search";
+"theme-firelight" = "Fogata";
+
+"local-sign-invalid-bundle-id" = "Enter a valid Bundle ID permitted by your profile.";
+"local-sign-edit-bundle-id" = "New Bundle ID (optional)";
+"local-sign-use-profile-id" = "Use profile Bundle ID";
+"local-sign-keep-original-id" = "Keep original Bundle ID";
+"local-sign-bundle-id-help" = "A changed Bundle ID installs as a separate app. Existing app data may not carry over. All required profiles and permissions still apply.";
+"local-sign-profile-id-wildcard" = "This profile has no single explicit Bundle ID. Enter an authorized Bundle ID.";
+"local-sign-profile-id-invalid" = "Could not verify the profile's Bundle ID.";
+"theme-ronin" = "Ronin";

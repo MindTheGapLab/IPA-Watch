@@ -298,9 +298,16 @@ enum InventoryScanSelection {
 
     static func trackedBundleIDs(_ apps: [TrackedApp]) -> Set<String> {
         Set(apps.filter(\.inMyApps).compactMap { app in
-            guard let bundle = app.bundleId else { return nil }
-            let normalized = normalizedID(bundle)
-            return normalized.isEmpty ? nil : normalized
+            // Explicit installed identity takes priority. Only fall back to
+            // locally imported or previously verified package metadata.
+            // Never classify by app name or accept unrelated catalog entries.
+            let candidates = [app.bundleId, app.importedBundleId,
+                              app.release?.verifiedPackage?.bundleID,
+                              app.latest?.verifiedPackage?.bundleID,
+                              app.feed?.verifiedPackage?.bundleID]
+            return candidates.compactMap { $0.map(normalizedID) }.first {
+                !$0.isEmpty
+            }
         })
     }
 
