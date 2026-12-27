@@ -653,3 +653,6 @@
 "local-sign-app-store-package" = "App Store-protected packages are not supported.";
 "private-install-invite-required" = "Installation needs the private link for this exact IPA. No file was uploaded.";
 "local-sign-install-unavailable" = "Installation is not configured. Nothing will be installed.";
+"local-install-enrollment" = "Set up local installation";
+"local-install-setup-needed" = "Set up the HTTPS certificate from Settings first. No file was uploaded.";
+"local-install-loopback-failed" = "Local install could not start. Keep the app open and verify the local certificate and DNS.";

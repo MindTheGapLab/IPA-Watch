@@ -656,3 +656,6 @@
 "local-sign-app-store-package" = "حزم App Store المحمية غير مدعومة.";
 "private-install-invite-required" = "التثبيت يحتاج الرابط الخاص لهالملف بالضبط. ما انرفع أي ملف.";
 "local-sign-install-unavailable" = "التثبيت مو مهيّأ. ما راح يثبت شي.";
+"local-install-enrollment" = "إعداد التثبيت المحلي";
+"local-install-setup-needed" = "جهّز شهادة الاتصال من الإعدادات أول. ما انرفع أي ملف.";
+"local-install-loopback-failed" = "ما قدرنا نبدأ التثبيت المحلي. خل التطبيق مفتوح وتأكد من شهادة الاتصال والعنوان.";

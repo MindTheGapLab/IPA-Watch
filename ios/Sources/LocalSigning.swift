@@ -407,6 +407,9 @@ struct PrivateInstallTrial {
 struct LocalSigningPage: View {
     enum Input: String, CaseIterable, Identifiable {
         case ipa, certificate, profile
+#if IPA_WATCH_ONDEVICE_INSTALL
+        case tlsChain
+#endif
         var id: String { rawValue }
         var key: LocalizedStringKey { LocalizedStringKey("local-sign-input-" + rawValue) }
         var fileExtension: String {
@@ -414,6 +417,9 @@ struct LocalSigningPage: View {
             case .ipa: return "ipa"
             case .certificate: return "p12"
             case .profile: return "mobileprovision"
+#if IPA_WATCH_ONDEVICE_INSTALL
+            case .tlsChain: return "json"
+#endif
             }
         }
 
@@ -433,6 +439,9 @@ struct LocalSigningPage: View {
             case .ipa: return "local-sign-choose-ipa"
             case .certificate: return "local-sign-choose-p12"
             case .profile: return "local-sign-choose-profile"
+#if IPA_WATCH_ONDEVICE_INSTALL
+            case .tlsChain: return "local-install-choose-json"
+#endif
             }
         }
     }
@@ -443,6 +452,9 @@ struct LocalSigningPage: View {
     let usesThemedBackground: Bool
     @State private var inputs: [Input: URL] = [:]
     @State private var pickingInput: Input?
+#if IPA_WATCH_ONDEVICE_INSTALL
+    @State private var tlsChainSelection: String?
+#endif
     @State private var chosenNames: [Input: String] = [:]
     @State private var fileMessage: LocalizedStringKey?
     @State private var password = ""
@@ -524,8 +536,27 @@ struct LocalSigningPage: View {
             .listRowBackground(rowBackdrop)
             .disabled(inProgress)
 
+#if IPA_WATCH_ONDEVICE_INSTALL
+            if source == nil {
+                Section("local-install-enrollment") {
+                    LocalInstallEnrollmentControls(pickChain: { tlsChainSelection = nil; pickingInput = .tlsChain }, importStatus: tlsChainSelection)
+                }
+                .listRowBackground(rowBackdrop)
+                .disabled(inProgress)
+            }
+#endif
             Section {
-#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+#if IPA_WATCH_ONDEVICE_INSTALL
+                Button("local-sign-install") {
+                    guard LoopbackInstallCoordinator.hasChain else {
+                        status = "local-install-setup-needed"
+                        return
+                    }
+                    start()
+                }
+                .disabled(!hasPackage || !hasSigningIdentity || !hasPermission || inProgress)
+                .accessibilityIdentifier("ipa-watch-local-sign-run")
+#elseif IPA_WATCH_PRIVATE_INSTALL_TRIAL
                 if let trialHost = PrivateInstallTrial.configuredHost {
                     SecureField("private-install-invite", text: $trialInvite)
                         .textContentType(nil)
@@ -604,6 +635,21 @@ struct LocalSigningPage: View {
                     fileMessage = "local-sign-choose-one"
                     return
                 }
+#if IPA_WATCH_ONDEVICE_INSTALL
+                if kind == .tlsChain {
+                    guard kind.accepts(selected) else {
+                        tlsChainSelection = "Choose the issued .json file."
+                        return
+                    }
+                    do {
+                        try LoopbackInstallCoordinator.importChain(selected)
+                        tlsChainSelection = "Local HTTPS certificate validated."
+                    } catch {
+                        tlsChainSelection = "This certificate did not match the device key or domain, or iOS did not trust it."
+                    }
+                    return
+                }
+#endif
                 stage(selected, for: kind)
             }
             .frame(width: 0, height: 0)
@@ -895,7 +941,20 @@ struct LocalSigningPage: View {
                 if exportOnly {
                     file = signed
                     status = "local-sign-ready"
-                } else if let delivery = SigningInstallHandoff.configured {
+                } else {
+#if IPA_WATCH_ONDEVICE_INSTALL
+                    phase = "local-sign-preparing-install"
+                    do {
+                        let launch = try await LoopbackInstallCoordinator.shared.start(signedIPA: signed, expectedBundleID: chosen?.bundleID)
+                        openURL(launch) { accepted in
+                            status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
+                        }
+                    } catch {
+                        try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
+                        status = "local-install-loopback-failed"
+                    }
+#else
+                    if let delivery = SigningInstallHandoff.configured {
                     defer { try? FileManager.default.removeItem(at: signed.deletingLastPathComponent()) }
                     phase = "local-sign-preparing-install"
                     do {
@@ -906,10 +965,13 @@ struct LocalSigningPage: View {
                     } catch {
                         status = "local-sign-install-request-failed"
                     }
-                } else {
+                    } else {
                     try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
                     status = "local-sign-install-unavailable"
                 }
+#endif
+                }
+
             } catch let error as LocalSigningFailure {
                 status = LocalizedStringKey(error.rawValue)
             } catch {
