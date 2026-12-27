@@ -5,9 +5,17 @@
 //  Created by samara on 17.04.2025.
 //
 
+import Foundation
 import ZsignC
 
 public enum Zsign {
+    public static func verifiedMobileProvision(_ path: String) -> Data? { VerifiedMobileProvision(path) }
+    public static func localP12Certificate(_ path: String, password: String) -> Data? { LocalP12Certificate(path, password) }
+    public static func signWithExplicitProfiles(app: String, key: String, password: String,
+                                                targets: [String], profiles: [String], entitlements: [String]) -> Bool {
+        SignWithExplicitProfiles(app, key, password, targets, profiles, entitlements)
+    }
+
 	/// Checks if the MachO-file is properly signed
 	/// - Parameter appExecutable: Executable
 	/// - Returns: True if its signed

@@ -35,6 +35,12 @@ int zsign(
 	void(^completionHandler)(BOOL success)
 );
 
+NSData * _Nullable VerifiedMobileProvision(NSString *path);
+NSData * _Nullable LocalP12Certificate(NSString *path, NSString *password);
+bool SignWithExplicitProfiles(NSString *app, NSString *key, NSString *pass,
+                              NSArray<NSString *> *targetPaths, NSArray<NSString *> *profiles,
+                              NSArray<NSString *> *entitlements);
+
 int checkCert(
 	NSString *prov,
 	NSString *key,

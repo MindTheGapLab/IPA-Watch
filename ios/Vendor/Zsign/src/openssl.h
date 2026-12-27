@@ -44,6 +44,7 @@ public:
 	static string	ASN1_TIMEtoString(const void* time);
 
 public:
+	bool m_bStrictProvisioned = false;
 	bool	m_bAdhoc;
 	bool	m_bSHA256Only;
 	bool	m_bSingleBinary;

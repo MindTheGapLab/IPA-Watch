@@ -5,6 +5,7 @@
 #include <vector>
 #include <list>
 #include <set>
+#include <map>
 
 class ZBundle
 {
@@ -36,8 +37,12 @@ public:
 					bool bEnableCache,
 					bool bRemoveProvision = false);
 
+public:
+    bool SignExplicitTargets(const std::map<string, ZSignAsset*>& assets, const string& folder);
 private:
-	bool SignNode(jvalue& jvNode);
+    const std::map<string, ZSignAsset*>* m_pExplicitTargets = nullptr;
+    std::set<string> m_explicitTargetsSeen;
+    bool SignNode(jvalue& jvNode);
 	void GetNodeChangedFiles(jvalue& jvNode, bool dontGenerateEmbeddedMobileProvision);
 	void GetChangedFiles(jvalue& jvNode, vector<string>& arrChangedFiles);
 	bool ModifyPluginsBundleId(const string& strOldBundleId, const string& strNewBundleId);

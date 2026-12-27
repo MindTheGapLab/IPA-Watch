@@ -302,8 +302,9 @@ bool ZBundle::SignNode(jvalue& jvNode)
 			ZLog::PrintV(">>> SignFile: \t%s\n", strFile.c_str());
 			ZMachO macho;
 			if (macho.InitV("%s/%s", m_strAppFolder.c_str(), strFile.c_str())) {
-				macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "");
+				if (!macho.Sign(m_pSignAsset, m_bForceSign, "", "", "", "") && m_pExplicitTargets) return false;
 			} else {
+				if (m_pExplicitTargets) return false;
 				ZLog::WarnV(">>> Warning: Skipping non-Mach-O file: \t%s\n", strFile.c_str());
 			}
 		}
@@ -349,9 +350,9 @@ bool ZBundle::SignNode(jvalue& jvNode)
 	if (!macho.Init(strExePath.c_str())) {
 		ZLog::ErrorV(">>> Can't parse BundleExecute file! %s\n", strExePath.c_str());
 #if !TARGET_OS_IOS
-		return false;
+        return false;
 #else
-		return true;
+        return m_pExplicitTargets == nullptr;
 #endif
 	}
 
@@ -378,8 +379,26 @@ bool ZBundle::SignNode(jvalue& jvNode)
 	ZFile::CreateFolderV("%s/_CodeSignature", strBaseFolder.c_str());
 	string strCodeResFile = strBaseFolder + "/_CodeSignature/CodeResources";
 
-	jvalue jvCodeRes;
-	if (!bForceSign) {
+    ZSignAsset* nodeAsset = m_pSignAsset;
+    if (m_pExplicitTargets) {
+        auto found = m_pExplicitTargets->find(strFolder);
+        const bool provisioned = (strFolder == "/" || ZFile::IsPathSuffix(strFolder, ".appex"));
+        if (provisioned) {
+            if (found == m_pExplicitTargets->end() || found->second == nullptr ||
+                found->second->m_strProvData.empty() || !m_explicitTargetsSeen.insert(strFolder).second) {
+                return false;
+            }
+            nodeAsset = found->second;
+            if (!ZFile::WriteFileV(nodeAsset->m_strProvData, "%s/embedded.mobileprovision", strBaseFolder.c_str())) {
+                return false;
+            }
+        } else if (!ZFile::IsPathSuffix(strFolder, ".framework")) {
+            return false;
+        }
+    }
+
+    jvalue jvCodeRes;
+    if (!bForceSign) {
 		jvCodeRes.read_plist_from_file(strCodeResFile.c_str());
 	}
 
@@ -454,7 +473,7 @@ bool ZBundle::SignNode(jvalue& jvNode)
 		}
 	}
 
-	if (!macho.Sign(m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
+	if (!macho.Sign(m_pExplicitTargets ? nodeAsset : m_pSignAsset, bForceSign, strBundleId, strInfoSHA1, strInfoSHA256, strCodeResData)) {
 		return false;
 	}
 
@@ -761,4 +780,16 @@ bool ZBundle::SignFolder(list<ZSignAsset>* pSignAssets,
 {
 	m_pSignAssets = pSignAssets;
 	return SignFolder(&m_pSignAssets->front(), strFolder, strBundleId, strBundleVersion, strDisplayName, arrInjectDylibs, arrRemoveDylibNames, bForce, bWeakInject, bEnableCache, bRemoveProvision);
+}
+
+
+bool ZBundle::SignExplicitTargets(const std::map<string, ZSignAsset*>& assets, const string& folder)
+{
+    auto root = assets.find("/");
+    if (root == assets.end() || !root->second || assets.size() < 2 || assets.size() > 12) return false;
+    m_pExplicitTargets = &assets;
+    m_explicitTargetsSeen.clear();
+    bool result = SignFolder(root->second, folder, "", "", "", {}, {}, true, false, false, false);
+    m_pExplicitTargets = nullptr;
+    return result && m_explicitTargetsSeen.size() == assets.size();
 }

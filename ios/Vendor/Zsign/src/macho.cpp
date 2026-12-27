@@ -123,6 +123,12 @@ bool ZMachO::CheckSignature() const
 
 bool ZMachO::Sign(ZSignAsset* pSignAsset, bool bForce, string strBundleId, string strInfoSHA1, string strInfoSHA256, const string& strCodeResourcesData)
 {
+    if (pSignAsset && pSignAsset->m_bStrictProvisioned) {
+        for (auto arch : m_arrArchOes) {
+            if (arch->m_bEncrypted) return false;
+        }
+    }
+
 	if (NULL == m_pBase || m_arrArchOes.empty()) {
 		return false;
 	}

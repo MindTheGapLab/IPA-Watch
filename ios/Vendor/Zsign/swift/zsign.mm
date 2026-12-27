@@ -18,6 +18,10 @@
 #include <ctime>
 #include <memory>
 
+#include <openssl/cms.h>
+#include <openssl/x509v3.h>
+#include <openssl/pkcs12.h>
+#include <openssl/provider.h>
 #include <openssl/ocsp.h>
 #include <openssl/x509.h>
 #include <openssl/pem.h>
@@ -232,6 +236,119 @@ int zsign(
 	
 	gtimer.Print(">>> Done.");
 	return bRet ? 0 : -1;
+}
+
+static bool CertHasCN(X509 *cert, const char *expected) {
+    if (!cert) return false;
+    X509_NAME *name = X509_get_subject_name(cert);
+    int n = X509_NAME_get_index_by_NID(name, NID_commonName, -1);
+    if (n < 0 || X509_NAME_get_index_by_NID(name, NID_commonName, n) >= 0) return false;
+    ASN1_STRING *field = X509_NAME_ENTRY_get_data(X509_NAME_get_entry(name, n));
+    unsigned char *utf8 = nullptr;
+    int size = ASN1_STRING_to_UTF8(&utf8, field);
+    bool ok = size > 0 && std::string((char*)utf8, size) == expected;
+    OPENSSL_free(utf8);
+    return ok;
+}
+
+NSData *VerifiedMobileProvision(NSString *path) {
+    NSData *bytes = [NSData dataWithContentsOfFile:path];
+    if (!bytes || bytes.length == 0 || bytes.length > 4 * 1024 * 1024) return nil;
+    const unsigned char *start = (const unsigned char*)bytes.bytes;
+    const unsigned char *ptr = start;
+    std::unique_ptr<CMS_ContentInfo, decltype(&CMS_ContentInfo_free)> cms(
+        d2i_CMS_ContentInfo(nullptr, &ptr, (long)bytes.length), CMS_ContentInfo_free);
+    if (!cms || ptr != start + bytes.length || CMS_is_detached(cms.get())) return nil;
+    std::unique_ptr<BIO, decltype(&BIO_free)> anchorBIO(
+        BIO_new_mem_buf(ZSignAsset::s_szAppleRootCACert, -1), BIO_free);
+    std::unique_ptr<X509, decltype(&X509_free)> anchor(
+        anchorBIO ? PEM_read_bio_X509(anchorBIO.get(), nullptr, nullptr, nullptr) : nullptr, X509_free);
+    std::unique_ptr<X509_STORE, decltype(&X509_STORE_free)> store(X509_STORE_new(), X509_STORE_free);
+    std::unique_ptr<BIO, decltype(&BIO_free)> verified(BIO_new(BIO_s_mem()), BIO_free);
+    if (!anchor || !store || !verified || !X509_STORE_add_cert(store.get(), anchor.get())) return nil;
+    // Verify the signature and chain against the pinned Apple root, not against
+    // the arbitrary certificates supplied by the archive or the OS web roots.
+    if (!X509_STORE_set_purpose(store.get(), X509_PURPOSE_ANY) ||
+        CMS_verify(cms.get(), nullptr, store.get(), nullptr, verified.get(), CMS_BINARY) != 1) return nil;
+    STACK_OF(X509) *signers = CMS_get0_signers(cms.get());
+    X509 *leaf = signers && sk_X509_num(signers) == 1 ? sk_X509_value(signers, 0) : nullptr;
+    STACK_OF(X509) *attached = CMS_get1_certs(cms.get());
+    std::unique_ptr<X509_STORE_CTX, decltype(&X509_STORE_CTX_free)> context(X509_STORE_CTX_new(), X509_STORE_CTX_free);
+    bool ok = leaf && attached && context && CertHasCN(leaf, "Apple iPhone OS Provisioning Profile Signing") &&
+        X509_STORE_CTX_init(context.get(), store.get(), leaf, attached) == 1 &&
+        X509_verify_cert(context.get()) == 1;
+    if (ok) {
+        auto chain = X509_STORE_CTX_get0_chain(context.get());
+        ok = sk_X509_num(chain) == 3 &&
+            CertHasCN(sk_X509_value(chain, 1), "Apple iPhone Certification Authority") &&
+            X509_cmp(sk_X509_value(chain, 2), anchor.get()) == 0;
+    }
+    context.reset();
+    sk_X509_free(signers);
+    sk_X509_pop_free(attached, X509_free);
+    if (!ok) return nil;
+    char *xml = nullptr;
+    long len = BIO_get_mem_data(verified.get(), &xml);
+    return len > 0 && len < 4 * 1024 * 1024 ? [NSData dataWithBytes:xml length:(NSUInteger)len] : nil;
+}
+
+NSData *LocalP12Certificate(NSString *path, NSString *password) {
+    std::unique_ptr<BIO, decltype(&BIO_free)> f(BIO_new_file(path.UTF8String, "rb"), BIO_free);
+    std::unique_ptr<PKCS12, decltype(&PKCS12_free)> p12(
+        f ? d2i_PKCS12_bio(f.get(), nullptr) : nullptr, PKCS12_free);
+    if (!p12) return nil;
+    // Explicitly load default before touching legacy: an explicit legacy-only
+    // load suppresses automatic loading of the default PBES2/PKCS12KDF provider.
+    // Keep both handles for the process, as the linked signer also uses them.
+    static OSSL_PROVIDER *standardProvider = OSSL_PROVIDER_load(nullptr, "default");
+    if (!standardProvider) return nil;
+    static OSSL_PROVIDER *legacyProvider = OSSL_PROVIDER_load(nullptr, "legacy");
+    (void)legacyProvider;
+    EVP_PKEY *key = nullptr;
+    X509 *leaf = nullptr;
+    bool ok = PKCS12_parse(p12.get(), password.UTF8String, &key, &leaf, nullptr) == 1 &&
+        key && leaf && X509_check_private_key(leaf, key) == 1 &&
+        X509_cmp_current_time(X509_get0_notBefore(leaf)) < 0 &&
+        X509_cmp_current_time(X509_get0_notAfter(leaf)) > 0;
+    NSData *result = nil;
+    if (ok) {
+        unsigned char *der = nullptr;
+        int size = i2d_X509(leaf, &der);
+        if (size > 0) result = [NSData dataWithBytes:der length:(NSUInteger)size];
+        OPENSSL_free(der);
+    }
+    EVP_PKEY_free(key);
+    X509_free(leaf);
+    return result;
+}
+
+bool SignWithExplicitProfiles(NSString *app, NSString *key, NSString *pass,
+                              NSArray<NSString *> *targetPaths, NSArray<NSString *> *profiles,
+                              NSArray<NSString *> *entitlements) {
+    NSUInteger n = targetPaths.count;
+    if (n < 2 || n > 12 || profiles.count != n || entitlements.count != n) return false;
+    std::list<ZSignAsset> owned;
+    struct Release {
+        std::list<ZSignAsset>& assets;
+        ~Release() {
+            for (auto& a : assets) {
+                EVP_PKEY_free((EVP_PKEY*)a.m_evpPKey);
+                X509_free((X509*)a.m_x509Cert);
+            }
+        }
+    } release{owned};
+    std::map<std::string, ZSignAsset*> byPath;
+    for (NSUInteger i = 0; i < n; ++i) {
+        const char *target = [targetPaths[i] UTF8String];
+        if (!target || byPath.count(target)) return false;
+        auto& asset = owned.emplace_back();
+        if (!asset.Init("", key.UTF8String, [profiles[i] UTF8String], [entitlements[i] UTF8String],
+                        pass.UTF8String, false, false, false) || asset.m_strEntitleData.empty()) return false;
+        asset.m_bStrictProvisioned = true;
+        byPath.emplace(target, &asset);
+    }
+    ZBundle bundle;
+    return bundle.SignExplicitTargets(byPath, app.UTF8String);
 }
 
 
