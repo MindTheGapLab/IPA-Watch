@@ -756,3 +756,13 @@
 "tracking-platform-auto" = "تلقائي";
 "tracking-tvos-download" = "تنزيل IPA لـ Apple TV";
 "tracking-tvos-note" = "تابع الإصدار المثبّت على Apple TV. نزّل ملف tvOS وثبّته بشكل منفصل عبر FlareStore، وليس على هذا الآيفون.";
+
+"check-background-queued" = "بانتظار تشغيل الفحص بالخلفية من iOS…";
+"check-background-running" = "الفحص بالخلفية فعال";
+"check-background-unavailable" = "لم يسمح iOS بالوقت الإضافي للخلفية. يُستكمل الفحص عند فتح التطبيق.";
+"check-background-bundle-mismatch" = "معرّفات مهام الخلفية لا تطابق التطبيق المثبّت. يُستكمل الفحص عند فتحه.";
+"local-sign-input-limit" = "حجم ملف IPA المراد تنزيله أو استيراده يتجاوز 3 GB (IPA-05).";
+"local-sign-input-space" = "المساحة غير كافية لتنزيل أو استيراد ملف IPA بأمان (IPA-06).";
+"local-sign-separate-profiles" = "بروفايلات منفصلة للإضافات";
+"local-sign-separate-profiles-help" = "اختياري: استخدم بروفايلًا مطابقًا لكل إضافة. التوقيع العادي يستخدم بروفايلًا واحدًا متحققًا منه.";
+"local-sign-standard-profile-note" = "يستخدم التوقيع العادي البروفايل المحدد للتطبيق وإضافاته. تعتمد الصلاحيات على البروفايل ويتحقق iOS من التثبيت.";

@@ -753,3 +753,13 @@
 "tracking-platform-auto" = "Automatic";
 "tracking-tvos-download" = "Download tvOS IPA";
 "tracking-tvos-note" = "Track the installed version on Apple TV. Download and install the tvOS IPA separately using FlareStore; do not install it on this iPhone.";
+
+"check-background-queued" = "Waiting for iOS background execution…";
+"check-background-running" = "iOS background check active";
+"check-background-unavailable" = "iOS did not grant extended background time. The check resumes when you reopen the app.";
+"check-background-bundle-mismatch" = "Background task identifiers do not match the installed app. The check resumes when you reopen it.";
+"local-sign-input-limit" = "The downloaded or selected IPA exceeds 3 GB (IPA-05).";
+"local-sign-input-space" = "Not enough storage to download or import the IPA safely (IPA-06).";
+"local-sign-separate-profiles" = "Separate matching extension profiles";
+"local-sign-separate-profiles-help" = "Optional: use a separate matching profile for each extension. Standard signing uses one verified selected profile.";
+"local-sign-standard-profile-note" = "Standard signing uses the selected profile for the app and its extensions. Capabilities depend on the profile; iOS verifies installation.";

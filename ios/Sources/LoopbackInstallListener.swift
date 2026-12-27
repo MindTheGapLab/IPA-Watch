@@ -24,9 +24,7 @@ final class LoopbackInstallListener: @unchecked Sendable {
 
     init(host: String, identity: SecIdentity, intermediates: [SecCertificate] = [], signedIPA: URL, bundleID: String, version: String, title: String) throws {
         _ = try LocalInstallManifest(host: host, port: 1)
-        let values = try signedIPA.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
-        guard signedIPA.isFileURL, values.isRegularFile == true, values.isSymbolicLink != true,
-              let size = values.fileSize, (1...536_870_912).contains(size) else { throw Failure.badFile }
+        let size = try Self.validatedPackageSize(signedIPA)
         let candidate = intermediates.isEmpty ? sec_identity_create(identity) : sec_identity_create_with_certificates(identity, intermediates as CFArray)
         guard let tlsIdentity = candidate else { throw Failure.badIdentity }
         let tls = NWProtocolTLS.Options()
@@ -41,6 +39,22 @@ final class LoopbackInstallListener: @unchecked Sendable {
         self.version = version
         self.title = title
         self.fileSize = size
+    }
+
+    static let maximumPackageBytes = 3 * 1024 * 1024 * 1024
+
+    static func validatedPackageSize(_ signedIPA: URL) throws -> Int {
+        guard signedIPA.isFileURL else { throw Failure.badFile }
+        // Obtain fresh filesystem metadata, not URL's cached resource values.
+        // lstat examines the named file itself and rejects symbolic links.
+        var info = stat()
+        let result = signedIPA.withUnsafeFileSystemRepresentation { path -> Int32 in
+            guard let path else { return -1 }
+            return lstat(path, &info)
+        }
+        guard result == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              info.st_size > 0, info.st_size <= Int64(maximumPackageBytes) else { throw Failure.badFile }
+        return Int(info.st_size)
     }
 
     private static func isLoopbackOnly(_ hostname: String) -> Bool {

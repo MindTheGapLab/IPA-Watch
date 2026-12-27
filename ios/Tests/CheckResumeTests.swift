@@ -268,6 +268,106 @@ final class CheckResumeTests: XCTestCase {
         XCTAssertEqual(store.apps.filter(\.inMyApps).count, 1)
     }
 
+    @MainActor
+    func testMultipleLargeCatalogsRetainThousandsOfEntriesAndTrackedRecords() async throws {
+        let defaults = try makeDefaults()
+        let urls = try (0..<3).map { try XCTUnwrap(URL(string: "https://example.com/catalog-\($0).json")) }
+        let original = urls.enumerated().flatMap { source, url in
+            (0..<1100).map { self.catalogEntry("Catalog\(source)-App\($0)", version: "1", url: url) }
+        }
+        var seeded = original
+        seeded[0].installed = "1"
+        seeded[0].monitorUpdates = false
+        defaults.set(try JSONEncoder().encode(seeded), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        let store = WatchStore(defaults: defaults, notificationDelivery: QuietNotifications(), catalogLoader: { url, _ in
+            let source = try XCTUnwrap(urls.firstIndex(of: url))
+            return (0..<1200).map { self.catalogEntry("Catalog\(source)-App\($0)", version: "2", url: url) }
+        })
+        var changes = 0
+        let subscription = store.$apps.dropFirst().sink { _ in changes += 1 }
+        defer { subscription.cancel() }
+        let done = await store.checkAll()
+        XCTAssertTrue(done)
+        XCTAssertEqual(store.apps.count, 3600)
+        XCTAssertEqual(store.apps.filter(\.inMyApps).count, 1)
+        XCTAssertEqual(store.apps.first?.installed, "1")
+        XCTAssertEqual(store.apps.first?.latest?.tag, "1")
+        XCTAssertEqual(store.apps.filter { $0.latest?.tag == "2" }.count, 3599)
+        XCTAssertEqual(changes, 3, "Each catalog should publish one complete snapshot")
+        XCTAssertEqual(store.checkProgress?.catalogsCompleted, 3)
+        let persisted = try JSONDecoder().decode([TrackedApp].self, from: XCTUnwrap(defaults.data(forKey: "ipa-watch-v1")))
+        XCTAssertEqual(persisted.count, 3600)
+        XCTAssertEqual(persisted.filter(\.inMyApps).count, 1)
+    }
+
+    @MainActor
+    func testCheckAllPresentationBatchesWhileKeepingStoreResults() async throws {
+        let defaults = try makeDefaults()
+        let apps = makeApps(12)
+        defaults.set(try JSONEncoder().encode(apps), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        CheckResumeFixtureProtocol.reset()
+        CheckResumeFixtureProtocol.delay = 0.05
+        let store = makeStore(defaults)
+        let presentation = WatchStorePresentation(store: store)
+        var allEvents = 0
+        var viewEvents = 0
+        let raw = store.objectWillChange.sink { _ in allEvents += 1 }
+        let view = presentation.objectWillChange.sink { _ in viewEvents += 1 }
+        defer { raw.cancel(); view.cancel() }
+        let run = Task { await store.checkAll() }
+        for _ in 0..<100 where !store.checkingAll {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        presentation.protectNavigation()
+        let completed = await run.value
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertTrue(completed)
+        XCTAssertEqual(store.checkProgress?.completed, apps.count)
+        XCTAssertTrue(store.apps.allSatisfy { $0.latest?.tag == "2.0" })
+        XCTAssertGreaterThan(allEvents, viewEvents, "Only presentation changes should be batched")
+        XCTAssertGreaterThan(viewEvents, 0, "Final UI progress must be emitted")
+    }
+
+    @MainActor
+    func testCheckAllPublishesWholeResultsAndDurableProgress() async throws {
+        let defaults = try makeDefaults()
+        let apps = makeApps(12)
+        defaults.set(try JSONEncoder().encode(apps), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        CheckResumeFixtureProtocol.reset()
+        CheckResumeFixtureProtocol.delay = 0.01
+        let store = makeStore(defaults)
+        var appPublications = 0
+        var progressPublications = 0
+        var durable = true
+        let appSubscription = store.$apps.dropFirst().sink { _ in appPublications += 1 }
+        let progressSubscription = store.$checkProgress.dropFirst().sink { progress in
+            guard let progress else { return }
+            progressPublications += 1
+            guard let data = defaults.data(forKey: "ipa-watch-check-session"),
+                  let checkpoint = try? JSONDecoder().decode(WatchStore.CheckSession.self, from: data),
+                  let appData = defaults.data(forKey: "ipa-watch-v1"),
+                  let persisted = try? JSONDecoder().decode([TrackedApp].self, from: appData)
+            else { durable = false; return }
+            durable = durable && checkpoint.completedIDs.count == progress.completed
+            let checked = Set(checkpoint.checkedIDs)
+            durable = durable && persisted.filter { checked.contains($0.id) }.allSatisfy { $0.latest?.tag == "2.0" }
+        }
+        defer { appSubscription.cancel(); progressSubscription.cancel() }
+        let completed = await store.checkAll()
+        XCTAssertTrue(completed)
+        XCTAssertTrue(durable, "Visible progress must never exceed the durable results")
+        XCTAssertEqual(appPublications, apps.count)
+        XCTAssertLessThanOrEqual(progressPublications, apps.count + 2)
+        XCTAssertTrue(store.apps.allSatisfy { $0.latest?.tag == "2.0" })
+        XCTAssertEqual(store.checkProgress?.completed, apps.count)
+        let reopened = makeStore(defaults)
+        XCTAssertEqual(reopened.checkProgress?.completed, apps.count)
+        XCTAssertTrue(reopened.apps.allSatisfy { $0.latest?.tag == "2.0" })
+    }
+
     private func catalogEntry(_ name: String, version: String, url: URL) -> TrackedApp {
         TrackedApp(repo: "", installed: "", latest: Release(tag: version, url: url, assets: []),
                    key: "fixture-" + name, provider: .source, name: name, bundleId: "fixture." + name,

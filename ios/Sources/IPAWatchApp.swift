@@ -1,11 +1,13 @@
 import SwiftUI
+import Combine
 import UIKit
 import BackgroundTasks
 import UserNotifications
 
 @main
 struct IPAWatchApp: App {
-    @StateObject private var store = Self.makeStore()
+    @StateObject private var storePresentation = WatchStorePresentation(store: Self.makeStore())
+    private var store: WatchStore { storePresentation.store }
     @AppStorage(WatchLanguage.preference) private var languageChoice = ""
 
     @MainActor
@@ -155,7 +157,7 @@ struct IPAWatchApp: App {
     var body: some Scene {
         let language = WatchLanguage.resolve(languageChoice)
         WindowGroup {
-            WatchView(store: store)
+            WatchView(storePresentation: storePresentation)
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .environment(\.layoutDirection, language.rightToLeft ? .rightToLeft : .leftToRight)
                 .onReceive(appDelegate.$selectedUpdate) { id in
@@ -218,10 +220,67 @@ struct CheckBackgroundExecution {
     )
 }
 
+/// Keep actual Check All state and durable results immediate, but avoid
+/// rebuilding the entire SwiftUI navigation tree for each parallel result.
+/// The store's own per-result publishers and system progress remain unchanged.
+@MainActor
+final class WatchStorePresentation: ObservableObject {
+    let store: WatchStore
+    @Published private(set) var revision: UInt64 = 0
+    private var subscription: AnyCancellable?
+    private var refreshTask: Task<Void, Never>?
+    private var quietUntil = ContinuousClock.now
+    private var lastChecking: Bool
+
+    init(store: WatchStore) {
+        self.store = store
+        self.lastChecking = store.checkingAll
+        subscription = store.objectWillChange
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in
+                // Receive after @Published mutates; all view refreshes occur on main.
+                MainActor.assumeIsolated { self?.requestRefresh() }
+            }
+    }
+
+    func protectNavigation() {
+        guard store.checkingAll else { return }
+        quietUntil = ContinuousClock.now.advanced(by: .milliseconds(320))
+    }
+
+    private func requestRefresh() {
+        let checking = store.checkingAll
+        if !checking || checking != lastChecking {
+            // Start/end and normal user actions remain immediate.
+            lastChecking = checking
+            refreshTask?.cancel()
+            refreshTask = nil
+            revision &+= 1
+            return
+        }
+        guard refreshTask == nil else { return }
+        refreshTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .milliseconds(250))
+                while let self, self.store.checkingAll, ContinuousClock.now < self.quietUntil {
+                    let deadline = self.quietUntil
+                    try await Task.sleep(for: ContinuousClock.now.duration(to: deadline))
+                }
+                guard let self, !Task.isCancelled else { return }
+                self.refreshTask = nil
+                self.revision &+= 1
+            } catch {
+                // The final flush or newer view lifecycle already superseded it.
+            }
+        }
+    }
+}
+
 @MainActor
 final class WatchStore: ObservableObject {
     static let refreshID = "org.ipawatch.app.refresh"
-    @Published private(set) var apps: [TrackedApp] = []
+    @Published private(set) var apps: [TrackedApp] = [] { didSet { appsRevision &+= 1 } }
+    private var appsRevision: UInt64 = 0
     @Published private(set) var pending: Set<String> = []
     @Published private(set) var errors: [String: String] = [:]
     @Published private(set) var hasToken = false
@@ -296,7 +355,13 @@ final class WatchStore: ObservableObject {
 
     @Published private(set) var deliveredUpdateName: String?
     @Published private(set) var checkProgress: CheckProgress?
+    @Published private(set) var continuedCheckStatus: String?
     private var checkSession: CheckSession?
+    // Group rapid Check All results into a single durable app/checkpoint write.
+    // Only publish progress that has actually been saved; cancellation flushes it.
+    private var checkPersistenceTask: Task<Void, Never>?
+    private var checkAppsNeedSave = false
+    private var checkAlertIDs = Set<String>()
     #if DEBUG
     var checkFixtureCompletion: String {
         guard ProcessInfo.processInfo.arguments.contains("--test-check-resume"),
@@ -356,7 +421,7 @@ final class WatchStore: ObservableObject {
     private var badgeTask: Task<Void, Never>?
     private var backgroundSubmissionPending = false
 
-    var updateCount: Int { apps.filter(\.hasUpdate).count }
+    var updateCount: Int { apps.reduce(into: 0) { if $1.hasUpdate { $0 += 1 } } }
 
     init(defaults: UserDefaults = .standard, notificationDelivery: NotificationDelivery? = nil,
          releaseClient: ReleaseClient? = nil, checkBackground: CheckBackgroundExecution? = nil,
@@ -1470,6 +1535,14 @@ final class WatchStore: ObservableObject {
 
     private func mergeSource(_ entries: [TrackedApp], refreshUntracked: Bool = false) -> Int {
         guard !entries.isEmpty else { return 0 }
+        apps = Self.mergedSource(apps, entries: entries, refreshUntracked: refreshUntracked)
+        return entries.count
+    }
+
+    // Pure catalog merge: a large source refresh never walks thousands of
+    // variants on the UI actor. Revision checks preserve concurrent user edits.
+    private nonisolated static func mergedSource(_ current: [TrackedApp], entries: [TrackedApp],
+                                                  refreshUntracked: Bool) -> [TrackedApp] {
         struct EntryKey: Hashable {
             let group: String
             let variant: String
@@ -1481,7 +1554,7 @@ final class WatchStore: ObservableObject {
 
         // Preserve the first match, as before. Index once and publish once rather
         // than scanning the entire catalog and invalidating SwiftUI per field.
-        var merged = apps
+        var merged = current
         var indices: [EntryKey: Int] = [:]
         var ids = Set<String>()
         for (index, app) in merged.enumerated() {
@@ -1524,8 +1597,35 @@ final class WatchStore: ObservableObject {
             }
             merged[index] = app
         }
-        apps = merged
-        return entries.count
+        return merged
+    }
+
+    private func stillHasCatalog(_ url: URL) -> Bool {
+        apps.contains { $0.sourceURL == url && $0.catalogGroup != nil }
+    }
+
+    private func mergeRefreshedCatalog(_ entries: [TrackedApp], url: URL) async -> Bool {
+        // The snapshot is copied off-main; if an app or source was edited
+        // meanwhile, rebuild from the current snapshot instead of overwriting it.
+        while !Task.isCancelled, stillHasCatalog(url) {
+            let revision = appsRevision
+            let snapshot = apps
+            let merger = Task.detached(priority: .userInitiated) {
+                Self.mergedSource(snapshot, entries: entries, refreshUntracked: true)
+            }
+            let merged = await withTaskCancellationHandler {
+                await merger.value
+            } onCancel: {
+                merger.cancel()
+            }
+            guard !Task.isCancelled, stillHasCatalog(url) else { return false }
+            if revision == appsRevision {
+                apps = merged
+                return true
+            }
+            await Task.yield()
+        }
+        return false
     }
 
     private func installationMatch(bundleID: String, name: String?, platform: AppPlatform = .iOS) -> Int? {
@@ -1724,10 +1824,10 @@ final class WatchStore: ObservableObject {
     private func check(_ id: String, refresh: Bool, catalogBatch: CheckCatalogBatch?,
                        packageBatch: CheckPackageBatch?) async -> Bool {
         guard let app = apps.first(where: { $0.id == id }), app.canCheck, pending.insert(id).inserted else { return false }
-        errors[id] = nil
+        if errors[id] != nil { errors[id] = nil }
         defer {
             pending.remove(id)
-            scheduleRetry()
+            if !checkingAll { scheduleRetry() }
         }
         if app.rejectsStandaloneSideStore && app.repo.lowercased() == "sidestore/sidestore" {
             errors[id] = "combined-source-required"
@@ -1820,6 +1920,9 @@ final class WatchStore: ObservableObject {
                                                                       build: build, assetURL: selected.url, platform: presentation.platform)
                             if app.bundleId.map({ $0.caseInsensitiveCompare(bundle) == .orderedSame }) ?? true,
                                let icon = presentation.iconData { verifiedIcon = (selected.url, icon) }
+                        } else if checkingAll, checked.warning == nil,
+                                  let reused = app.reusableReleasePackage(release, asset: selected) {
+                            release.verifiedPackage = reused
                         } else {
                             release.verifiedPackage = try await readPackage(selected, batch: packageBatch)
                         }
@@ -1861,7 +1964,7 @@ final class WatchStore: ObservableObject {
             }
         }
         guard !Task.isCancelled else { return false }
-        blockedUntil = client.blockedUntil
+        if blockedUntil != client.blockedUntil { blockedUntil = client.blockedUntil }
         if hasToken {
             defaults.set(blockedUntil, forKey: authenticatedResetKey)
         } else {
@@ -1871,52 +1974,53 @@ final class WatchStore: ObservableObject {
         guard let index = apps.firstIndex(where: { $0.id == id }), apps[index].kind == app.kind,
               apps[index].sourceURL == app.sourceURL, apps[index].repo == app.repo,
               catalogBatch == nil || apps[index].monitorsUpdates else { return false }
+        var updatedApp = apps[index]
         if let entry = recoveredSource {
-            apps[index].sourceURL = entry.sourceURL
-            apps[index].catalogID = entry.catalogID
-            apps[index].catalogLabel = entry.catalogLabel
-            apps[index].sourceEntryName = entry.name
+            updatedApp.sourceURL = entry.sourceURL
+            updatedApp.catalogID = entry.catalogID
+            updatedApp.catalogLabel = entry.catalogLabel
+            updatedApp.sourceEntryName = entry.name
         }
         if let sourceMetadata {
-            apps[index].platform = sourceMetadata.appPlatform
-            apps[index].sourceDisplayName = sourceMetadata.name
-            apps[index].showcase = sourceMetadata.showcase
-            apps[index].sourceIconURL = sourceMetadata.iconURL ?? apps[index].sourceIconURL
+            updatedApp.platform = sourceMetadata.appPlatform
+            updatedApp.sourceDisplayName = sourceMetadata.name
+            updatedApp.showcase = sourceMetadata.showcase
+            updatedApp.sourceIconURL = sourceMetadata.iconURL ?? updatedApp.sourceIconURL
         }
         if let site = websiteMetadata, let sourceURL = app.sourceURL {
-            if let known = apps[index].bundleId, site.version != nil,
+            if let known = updatedApp.bundleId, site.version != nil,
                known.lowercased() != site.bundleID?.lowercased() {
                 errors[id] = "website-identity-changed"
                 return true
             }
-            apps[index].sourceDisplayName = site.name ?? apps[index].sourceDisplayName
-            apps[index].sourceIconURL = site.iconURL ?? apps[index].sourceIconURL
-            if apps[index].iconData == nil, apps[index].displayIconURL == nil {
-                apps[index].iconData = site.iconData
+            updatedApp.sourceDisplayName = site.name ?? updatedApp.sourceDisplayName
+            updatedApp.sourceIconURL = site.iconURL ?? updatedApp.sourceIconURL
+            if updatedApp.iconData == nil, updatedApp.displayIconURL == nil {
+                updatedApp.iconData = site.iconData
             }
-            if apps[index].bundleId == nil, let bundleID = site.bundleID {
-                apps[index].bundleId = bundleID
-                apps[index].sourceAddedBundleID = true
+            if updatedApp.bundleId == nil, let bundleID = site.bundleID {
+                updatedApp.bundleId = bundleID
+                updatedApp.sourceAddedBundleID = true
             }
-            apps[index].websiteAsset = site.asset
-            apps[index].websiteChecked = site.checked
+            updatedApp.websiteAsset = site.asset
+            updatedApp.websiteChecked = site.checked
             if let version = site.version {
                 var release = Release(tag: version, url: sourceURL,
                                       assets: site.asset.map { [$0] } ?? [], checked: site.checked, build: site.build)
                 release.verifiedPackage = site.verifiedPackage
-                apps[index].latest = release
+                updatedApp.latest = release
             }
         }
         if let release = result.release {
             if let (asset, icon) = verifiedIcon, asset == release.verifiedPackage?.assetURL,
-               apps[index].iconData == nil, apps[index].displayIconURL == nil { apps[index].iconData = icon }
-            apps[index].latest = release
-            apps[index].feed = nil
+               updatedApp.iconData == nil, updatedApp.displayIconURL == nil { updatedApp.iconData = icon }
+            updatedApp.latest = release
+            updatedApp.feed = nil
         }
-        if let feed = result.feed { apps[index].feed = feed }
-        if let found = result.release ?? result.feed, apps[index].name == nil, app.kind == .github,
+        if let feed = result.feed { updatedApp.feed = feed }
+        if let found = result.release ?? result.feed, updatedApp.name == nil, app.kind == .github,
            found.url.pathComponents.count > 2 {
-            apps[index].name = found.url.pathComponents[2]
+            updatedApp.name = found.url.pathComponents[2]
                 .replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression)
         }
         if let release = result.release, release.rolling == nil,
@@ -1938,19 +2042,25 @@ final class WatchStore: ObservableObject {
         let packageError = errors[id]
         let unavailable = websiteUnavailable ? (app.isAppStoreSource ? "app-store-unavailable" : "website-unavailable") :
             websiteMetadata.map { $0.version == nil } == true ? "website-unknown" : result.warning?.rawValue
-        errors[id] = packageError ?? verificationError ?? catalogError ?? unavailable
-        if errors[id] == nil, checkReviewReason(apps[index]) == nil,
+        let finalError = packageError ?? verificationError ?? catalogError ?? unavailable
+        if errors[id] != finalError { errors[id] = finalError }
+        if errors[id] == nil, checkReviewReason(updatedApp) == nil,
            let checked = (result.release ?? result.feed)?.checked ?? websiteMetadata?.checked,
            lastSuccessfulCheck.map({ $0 < checked }) ?? true {
             lastSuccessfulCheck = checked
             defaults.set(checked, forKey: "ipa-watch-last-success")
         }
-        apps[index].retry = result.warning == .limited
-        save()
-        if catalogBatch != nil { finishQueuedCheck(id) }
-        if result.release != nil || result.feed != nil || websiteMetadata?.version != nil {
-            let delivery = syncNotifications(alerting: [id])
-            if catalogBatch == nil { await delivery.value }
+        updatedApp.retry = result.warning == .limited
+        // Publish the complete result once, not each individual property.
+        apps[index] = updatedApp
+        let foundRelease = result.release != nil || result.feed != nil || websiteMetadata?.version != nil
+        if catalogBatch == nil {
+            save()
+            if foundRelease { await syncNotifications(alerting: [id]).value }
+        } else {
+            checkAppsNeedSave = true
+            if foundRelease { checkAlertIDs.insert(id) }
+            finishQueuedCheck(id)
         }
         return true
     }
@@ -2083,16 +2193,26 @@ final class WatchStore: ObservableObject {
         let work = Task { await self.performCheckSession(initial) }
         manualCheck = work
         if #available(iOS 26.0, *), allowsContinuedCheck {
-            continuedCheckID = ManualCheckContinuation.shared.begin { [weak self] in
-                self?.expireManualCheck()
-            }
+            continuedCheckStatus = nil
+            continuedCheckID = ManualCheckContinuation.shared.begin(
+                completed: initial.progress.overallCompleted, total: initial.progress.overallTotal,
+                statusChanged: { [weak self] status in
+                    if self?.continuedCheckStatus != status { self?.continuedCheckStatus = status }
+                }, expired: { [weak self] in
+                    self?.continuedCheckStatus = "check-background-unavailable"
+                    self?.expireManualCheck()
+                })
         }
         backgroundCheckID = checkBackground.begin { [weak self] in
             guard let self else { return }
             // The modern scheduler may grant its assertion after the
             // foreground check starts. The legacy lease bridges that handoff.
             if #available(iOS 26.0, *), let id = self.continuedCheckID,
-               ManualCheckContinuation.shared.isRunning(id) {
+               ManualCheckContinuation.shared.isScheduled(id) {
+                // The system may suspend us before a queued continuation is
+                // granted. Preserve all actual completed work before ending
+                // the legacy execution lease; the queued request remains valid.
+                if let checkpoint = self.checkSession { self.persist(checkpoint, immediately: true) }
                 self.endCheckBackgroundExecution()
                 return
             }
@@ -2120,7 +2240,7 @@ final class WatchStore: ObservableObject {
 
     private func expireManualCheck() {
         manualCheck?.cancel()
-        if let checkpoint = checkSession { persist(checkpoint) }
+        if let checkpoint = checkSession { persist(checkpoint, immediately: true) }
         endCheckBackgroundExecution()
     }
 
@@ -2150,13 +2270,17 @@ final class WatchStore: ObservableObject {
 
     private func performCheckSession(_ initial: CheckSession) async -> Bool {
         checkingAll = true
-        persist(initial)
+        persist(initial, immediately: true)
         defer {
             checkingAll = false
-            if var latest = checkSession, latest.isComplete {
-                latest.finishedAt = latest.finishedAt ?? Date()
-                persist(latest)
-                rememberCompletedCheck(latest)
+            if var latest = checkSession {
+                if latest.isComplete {
+                    latest.finishedAt = latest.finishedAt ?? Date()
+                    rememberCompletedCheck(latest)
+                }
+                // Persist every completed result before the checkpoint, even
+                // when the operation is cancelled or background time expires.
+                persist(latest, immediately: true)
             }
             scheduleRetry()
         }
@@ -2202,15 +2326,15 @@ final class WatchStore: ObservableObject {
     private func refreshQueuedCatalog(_ url: URL, batch: CheckCatalogBatch) async {
         guard !Task.isCancelled else { return }
         var failed = false
-        if registeredCatalogURLs().contains(url) {
+        if stillHasCatalog(url) {
             do {
                 let entries = try await batch.read(url)
                 guard !Task.isCancelled else { return }
                 if entries.isEmpty { failed = true }
-                else if registeredCatalogURLs().contains(url) {
-                    _ = mergeSource(entries, refreshUntracked: true)
-                    save()
+                else if await mergeRefreshedCatalog(entries, url: url) {
+                    checkAppsNeedSave = true
                 }
+                guard !Task.isCancelled else { return }
             } catch {
                 guard !Task.isCancelled else { return }
                 failed = true
@@ -2256,16 +2380,90 @@ final class WatchStore: ObservableObject {
         }
     }
 
-    private func persist(_ session: CheckSession) {
+    private func persist(_ session: CheckSession, immediately: Bool = false) {
         checkSession = session
+        if #available(iOS 26.0, *), continuedCheckID != nil {
+            // Report actual completed work to the system promptly, even when
+            // durable in-app progress is coalesced to reduce UI load.
+            ManualCheckContinuation.shared.report(completed: session.progress.overallCompleted,
+                                                  total: session.progress.overallTotal)
+        }
+        guard checkingAll, !immediately, !session.isComplete else {
+            flushCheckPersistence()
+            return
+        }
+        // Batch the large catalog persistence instead of repeatedly encoding
+        // all entries on the main thread. The final / expiration paths still
+        // synchronously flush, so the durable queue never advances past data.
+        guard checkPersistenceTask == nil else { return }
+        let interval = apps.count > 500 ? 500 : 100
+        checkPersistenceTask = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .milliseconds(interval)) }
+            catch { return }
+            await self?.flushCheckPersistenceOffMain()
+        }
+    }
+
+    private func flushCheckPersistenceOffMain() async {
+        guard let session = checkSession else { checkPersistenceTask = nil; return }
+        let revision = appsRevision
+        let hadAppChanges = checkAppsNeedSave
+        let snapshot = apps
+        let encoder = Task.detached(priority: .utility) { () throws -> Data? in
+            guard hadAppChanges else { return nil }
+            return try JSONEncoder().encode(snapshot)
+        }
+        let encoded: Data?
+        do {
+            encoded = try await withTaskCancellationHandler {
+                try await encoder.value
+            } onCancel: { encoder.cancel() }
+        } catch {
+            guard !Task.isCancelled else { return }
+            checkPersistenceTask = nil
+            notice = "storage"
+            return
+        }
+        guard !Task.isCancelled else { return }
+        checkPersistenceTask = nil
+        // Never overwrite a newer user edit or assign a mismatched checkpoint.
+        guard revision == appsRevision, session == checkSession else {
+            if let current = checkSession { persist(current) }
+            return
+        }
+        if hadAppChanges, let encoded {
+            defaults.set(encoded, forKey: storageKey)
+            checkAppsNeedSave = false
+        }
+        publishDurableCheck(session, hadAppChanges: hadAppChanges)
+    }
+
+    private func flushCheckPersistence() {
+        checkPersistenceTask?.cancel()
+        checkPersistenceTask = nil
+        guard let session = checkSession else { return }
+        let hadAppChanges = checkAppsNeedSave
+        if hadAppChanges {
+            do {
+                defaults.set(try JSONEncoder().encode(apps), forKey: storageKey)
+                checkAppsNeedSave = false
+            } catch {
+                // Never checkpoint a result that was not stored.
+                notice = "storage"
+                return
+            }
+        }
+        publishDurableCheck(session, hadAppChanges: hadAppChanges)
+    }
+
+    private func publishDurableCheck(_ session: CheckSession, hadAppChanges: Bool) {
         if let data = try? JSONEncoder().encode(session) {
             defaults.set(data, forKey: checkSessionKey)
         }
         checkProgress = session.progress
-        if #available(iOS 26.0, *), continuedCheckID != nil {
-            ManualCheckContinuation.shared.report(completed: session.progress.overallCompleted,
-                                                  total: session.progress.overallTotal)
-        }
+        let alerts = Array(checkAlertIDs)
+        checkAlertIDs.removeAll()
+        if hadAppChanges || !alerts.isEmpty { syncNotifications(alerting: alerts) }
     }
 
     private func rememberCompletedCheck(_ session: CheckSession) {
@@ -2373,7 +2571,7 @@ final class WatchStore: ObservableObject {
             let ids = queuedAlerts.sorted()
             queuedAlerts.removeAll()
             let access = await notificationDelivery.settings()
-            notificationAccess = access
+            if notificationAccess != access { notificationAccess = access }
             await syncHomeScreenBadge().value
             guard notifications, access.canDeliver else { continue }
             for id in ids {

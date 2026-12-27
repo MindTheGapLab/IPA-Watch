@@ -30,16 +30,28 @@ enum AppPlatform: String, Codable, Hashable, CaseIterable {
 
     var label: String { self == .tvOS ? "Apple TV (tvOS)" : "iPhone / iPad (iOS)" }
 
+    private static let tvHint = try! NSRegularExpression(pattern: #"(?:^|[^a-z0-9])(?:tvos|appletvos|appletv|apple[-_. ]tv|nuviotvos|twitchunblock[-_. ]?tv)(?=$|[^a-z0-9])"#)
+    private static let phoneHint = try! NSRegularExpression(pattern: #"(?:^|[^a-z0-9])(?:ios|iphoneos|iphone|ipad|ipados)(?=$|[^a-z0-9])"#)
+
     static func hint(_ text: String?) -> AppPlatform? {
         guard let text else { return nil }
-        // Only recognize explicit platform tokens, not generic application names
-        // such as VyseTV or mentions of the TV in a marketing description.
+        // Identical explicit token rules, compiled once rather than per catalog variant.
         let value = text.lowercased()
-        if value.range(of: #"(?:^|[^a-z0-9])(?:tvos|appletvos|appletv|apple[-_. ]tv|nuviotvos)(?=$|[^a-z0-9])"#,
-                       options: .regularExpression) != nil { return .tvOS }
-        if value.range(of: #"(?:^|[^a-z0-9])(?:ios|iphoneos|iphone|ipad|ipados)(?=$|[^a-z0-9])"#,
-                       options: .regularExpression) != nil { return .iOS }
+        let range = NSRange(value.startIndex..., in: value)
+        if tvHint.firstMatch(in: value, range: range) != nil { return .tvOS }
+        if phoneHint.firstMatch(in: value, range: range) != nil { return .iOS }
         return nil
+    }
+
+    // Verified platform-specific application identifiers, not guesses based
+    // on a generic "TV" suffix. This only classifies; packages still need
+    // independent Info.plist platform and bundle verification.
+    static func knownTVBundle(_ bundle: String?) -> AppPlatform? {
+        guard let bundle else { return nil }
+        switch bundle.lowercased() {
+        case "com.mxfia19.twitchunblocktv", "io.github.biolend83.tubehaus.tv": return .tvOS
+        default: return nil
+        }
     }
 
     static func plist(_ info: [String: Any]) -> AppPlatform? {
@@ -120,7 +132,7 @@ func sourceApps(_ data: Data, url: URL? = nil, filename: String? = nil) throws -
               let bundleId = app["bundleIdentifier"] as? String, !bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let name = app["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         else { return [] }
-        let defaultPlatform = declaredCatalogPlatform(app) ?? AppPlatform.hint(name) ??
+        let defaultPlatform = AppPlatform.knownTVBundle(bundleId) ?? declaredCatalogPlatform(app) ?? AppPlatform.hint(name) ??
             declaredCatalogPlatform(json) ?? AppPlatform.hint(catalogName) ?? AppPlatform.hint(url?.path) ?? .iOS
         let versions = (app["versions"] as? [[String: Any]] ?? []) + [app]
         let releases: [(AppPlatform, Release)] = versions.prefix(500).compactMap { version in
@@ -179,9 +191,21 @@ final class SourceClient {
                       let resultURL = http.url, publicURL(resultURL.absoluteString) != nil else {
                     throw ImportError.sourceUnavailable
                 }
-                guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-                      size <= SourceCatalogLimits.bytes else { throw ImportError.sourceTooLarge }
-                return try sourceApps(Data(contentsOf: file), url: url)
+                // Large feeds (e.g. AppTesters) must not decode JSON and
+                // thousands of variants on the UI actor during Check All.
+                let decode = Task.detached(priority: .utility) {
+                    try Task.checkCancellation()
+                    guard let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                          size <= SourceCatalogLimits.bytes else { throw ImportError.sourceTooLarge }
+                    let entries = try sourceApps(Data(contentsOf: file), url: url)
+                    try Task.checkCancellation()
+                    return entries
+                }
+                return try await withTaskCancellationHandler {
+                    try await decode.value
+                } onCancel: {
+                    decode.cancel()
+                }
             } catch let error as ImportError {
                 throw error
             } catch {

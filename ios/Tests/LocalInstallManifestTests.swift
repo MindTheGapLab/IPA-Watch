@@ -30,6 +30,32 @@ final class LocalInstallManifestTests: XCTestCase {
     }
 
 #if os(iOS)
+    func testLargeSignedIPAInstallCapacityAndRanges() throws {
+        let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: temp) }
+        let file = temp.appendingPathComponent("signed.ipa")
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: Data()))
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        let max = 3 * 1024 * 1024 * 1024
+        XCTAssertEqual(LoopbackInstallListener.maximumPackageBytes, max)
+        XCTAssertThrowsError(try LoopbackInstallListener.validatedPackageSize(file))
+        for size in [536_870_913, 1_288_224_509, max] {
+            try handle.truncate(atOffset: UInt64(size))
+            XCTAssertEqual(try LoopbackInstallListener.validatedPackageSize(file), size)
+            XCTAssertEqual(LoopbackInstallListener.range("bytes=-65536", count: size), (size - 65536)..<size)
+            XCTAssertEqual(LoopbackInstallListener.range("bytes=\(size - 1)-", count: size), (size - 1)..<size)
+        }
+        try handle.truncate(atOffset: UInt64(max) + 1)
+        XCTAssertThrowsError(try LoopbackInstallListener.validatedPackageSize(file))
+        try handle.truncate(atOffset: 1)
+        let link = temp.appendingPathComponent("symlink.ipa")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: file)
+        XCTAssertThrowsError(try LoopbackInstallListener.validatedPackageSize(link))
+        XCTAssertThrowsError(try LoopbackInstallListener.validatedPackageSize(temp))
+    }
+
     func testRangeBoundaryHandling() {
         XCTAssertEqual(LoopbackInstallListener.range("bytes=0-9", count: 10), 0..<10)
         XCTAssertEqual(LoopbackInstallListener.range("bytes=3-90", count: 10), 3..<10)

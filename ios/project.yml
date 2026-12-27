@@ -25,6 +25,7 @@ targets:
         NSLocalNetworkUsageDescription: IPA Watch uses the local network to pair with this iPhone and read installed app versions.
         NSBonjourServices: [_remotepairing-pairable-host._tcp]
         UIBackgroundModes: [fetch]
+        NSSupportsLiveActivities: true
         BGTaskSchedulerPermittedIdentifiers: [org.ipawatch.app.refresh, "org.ipawatch.app.check-all.*"]
     settings:
       base:
@@ -43,7 +44,13 @@ targets:
     platform: iOS
     sources:
       - path: Tests
-        excludes: [OriginalThemeFixtures]
+        excludes: [OriginalThemeFixtures, CompatibilityFixtures]
+      - path: Tests/CompatibilityFixtures/KeyReach-1.0.6-unsigned.ipa
+        buildPhase: resources
+        optional: true
+      - path: Tests/CompatibilityFixtures/AltLoad.ipa
+        buildPhase: resources
+        optional: true
       - path: Tests/OriginalThemeFixtures/Fogata.tendies
         buildPhase: resources
       - path: Tests/OriginalThemeFixtures/Ronin.tendies

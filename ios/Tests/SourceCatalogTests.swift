@@ -2,6 +2,24 @@ import XCTest
 @testable import IPAWatch
 
 final class SourceCatalogTests: XCTestCase {
+    func testLegacyTubeHausGenericGitHubNameIsPresentationOnly() throws {
+        let url = try XCTUnwrap(URL(string: "https://github.com/biolend83/tubehaus/releases/download/app-v2.7.0/TubeHaus-2.7.0-ipad.ipa"))
+        let app = TrackedApp(repo: "", installed: "", latest: nil, key: "legacy-tubehaus",
+                             provider: .source, name: "github.com", bundleId: "io.github.biolend83.tubehaus",
+                             sourceURL: url, catalogID: url.absoluteString, catalogLabel: "github.com")
+        XCTAssertEqual(app.displayName, "TubeHaus")
+        XCTAssertEqual(app.catalogTitle, "TubeHaus")
+        XCTAssertEqual(app.catalogVariant, sourceVariant("io.github.biolend83.tubehaus", "github.com"))
+        XCTAssertEqual(app.id, "legacy-tubehaus")
+        XCTAssertEqual(app.sourceURL, url)
+        var customized = app
+        customized.name = "My TubeHaus"
+        XCTAssertEqual(customized.displayName, "My TubeHaus")
+        customized.bundleId = "com.example.other"
+        customized.name = "github.com"
+        XCTAssertEqual(customized.displayName, "github.com")
+    }
+
     func testSelectedRYPOEmulatorsKeepDistinctCatalogIdentities() throws {
         let url = try XCTUnwrap(URL(string: "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"))
         let data = Data(#"{"name": "ryP0 test selection", "apps": [{"name": "Ymir-iOS", "bundleIdentifier": "io.github.jmillz269.ymir", "versions": [{"version": "v0.4.3", "downloadURL": "https://github.com/JMillz269/Ymir-iOS/releases/download/v0.4.3/ymir-ios-arm64-3fefa614.ipa"}]}, {"name": "DolphiniOS (nightly)", "bundleIdentifier": "me.oatmealDome.DolphiniOS", "versions": [{"version": "5.0.0b6", "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly/dolphinios.ipa"}]}, {"name": "ARMSX2 (Stable)", "bundleIdentifier": "com.armsx2.stable", "versions": [{"version": "iOSv2.6.1", "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/armsx2-stable-iOSv2.6.1-bc656ab8376e.ipa"}]}]}"#.utf8)
@@ -403,6 +421,35 @@ extension SourceCatalogTests {
             XCTAssertTrue(legacy.isSameCatalogEntry(as: entry))
             XCTAssertEqual(matchingCatalogReleases([entry], for: legacy).map(\.id), [entry.id])
         }
+    }
+
+    func testTwitchUnblockTVCatalogAndLegacyRecordAreClassifiedAsTVOS() throws {
+        let url = try XCTUnwrap(URL(string: "https://raw.githubusercontent.com/MXFia19/TwitchUnblock/master/apps-tv-stable.json"))
+        let asset = try XCTUnwrap(URL(string: "https://github.com/MXFia19/TwitchUnblock/releases/download/tv-80/TwitchUnblockTV-0.1.80.ipa"))
+        let data = Data(#"{"name":"TwitchUnblock TV","apps":[{"name":"TwitchUnblock TV","bundleIdentifier":"com.mxfia19.TwitchUnblockTV","versions":[{"version":"0.1.80","buildVersion":"80","downloadURL":"https://github.com/MXFia19/TwitchUnblock/releases/download/tv-80/TwitchUnblockTV-0.1.80.ipa"}]}]}"#.utf8)
+        let entry = try XCTUnwrap(sourceApps(data, url: url).first)
+        XCTAssertTrue(entry.isTVOS)
+        XCTAssertEqual(entry.latest?.tag, "0.1.80")
+        XCTAssertEqual(entry.latest?.build, "80")
+        XCTAssertFalse(isAppIPA(asset.lastPathComponent))
+        XCTAssertTrue(isPlatformIPA(asset.lastPathComponent, url: asset, platform: .tvOS))
+        let legacy = TrackedApp(repo: "", installed: "0.1.80", latest: nil, key: "legacy-twitch-tv",
+                                provider: .source, name: "TwitchUnblock TV", bundleId: "com.mxfia19.TwitchUnblockTV",
+                                sourceURL: url, catalogID: url.absoluteString, platform: .iOS)
+        XCTAssertTrue(legacy.isTVOS)
+        XCTAssertEqual(legacy.id, "legacy-twitch-tv")
+        XCTAssertTrue(legacy.isSameCatalogEntry(as: entry))
+        XCTAssertTrue(AppPlatform.matches(VerifiedPackage(bundleID: "com.mxfia19.TwitchUnblockTV", version: "0.1.80", build: "80", assetURL: asset, platform: .tvOS), expected: .tvOS))
+        XCTAssertFalse(TrackedApp(repo: "mxfia19/twitchunblock", installed: "", latest: nil,
+                                  name: "TwitchUnblock", bundleId: "com.mxfia19.TwitchUnblock").isTVOS)
+    }
+
+    func testTubeHausTVDisplaysPublisherNameAndIcon() throws {
+        let app = TrackedApp(repo: "biolend83/tubehaus", installed: "3.0.1", latest: nil,
+                             name: "tubehaus", bundleId: "io.github.biolend83.tubehaus.tv", platform: .tvOS)
+        XCTAssertEqual(app.displayName, "TubeHaus")
+        XCTAssertNotNil(app.displayIconURL)
+        XCTAssertTrue(app.isTVOS)
     }
 
     func testTVOSPackagePlatformMustBeVerifiedBeforeComparingVersions() throws {

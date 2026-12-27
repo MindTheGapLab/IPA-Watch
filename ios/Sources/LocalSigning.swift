@@ -1,6 +1,6 @@
 #if IPA_WATCH_LOCAL_SIGNING
 import Foundation
-#if IPA_WATCH_PRIVATE_INSTALL_TRIAL
+#if IPA_WATCH_PRIVATE_INSTALL_TRIAL || IPA_WATCH_WIDGET_SIGNING
 import CryptoKit
 #endif
 import Security
@@ -13,6 +13,8 @@ import Zsign
 enum LocalSigningFailure: String, Error {
     case archive = "local-sign-invalid-archive"
     case expandedLimit = "local-sign-expanded-limit"
+    case inputLimit = "local-sign-input-limit"
+    case inputSpace = "local-sign-input-space"
     case insufficientSpace = "local-sign-insufficient-space"
     case identity = "local-sign-invalid-identity"
     case appExtension = "local-sign-app-extension"
@@ -33,6 +35,7 @@ struct LocalSigningOperation: Sendable {
     let password: String
     let expectedBundleID: String?
     var replacementBundleID: String? = nil
+    var preferSeparateProfiles = false
 
     private static let queue = DispatchQueue(label: "org.ipawatch.app.local-signing", qos: .userInitiated)
     // Bounded archive expansion. Never remove path, symlink, entry-count,
@@ -181,7 +184,31 @@ struct LocalSigningOperation: Sendable {
         defer { try? fm.removeItem(at: working) }
         do { try fm.createDirectory(at: inputRoot, withIntermediateDirectories: true, attributes: protection) }
         catch { throw LocalSigningFailure.workspace }
-        guard let archive = try? Archive(url: ipa, accessMode: .read) else { throw LocalSigningFailure.archive }
+        let archive: Archive
+#if IPA_WATCH_WIDGET_SIGNING
+        // The official unsigned KeyReach 1.0.6 has no embedded entitlement
+        // slot; use a bounded immutable copy only if its exact release hash
+        // matches. Other IPAs keep their actual executable entitlements.
+        let verifiedKeyReach: Data? = {
+            guard let values = try? ipa.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isRegularFile == true, values.isSymbolicLink != true,
+                  values.fileSize == WidgetSigningPlan.keyReach106Size,
+                  let data = try? Data(contentsOf: ipa), data.count == WidgetSigningPlan.keyReach106Size,
+                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == WidgetSigningPlan.keyReach106SHA256
+            else { return nil }
+            return data
+        }()
+        if let verifiedKeyReach {
+            guard let known = try? Archive(data: verifiedKeyReach, accessMode: .read) else { throw LocalSigningFailure.archive }
+            archive = known
+        } else {
+            guard let source = try? Archive(url: ipa, accessMode: .read) else { throw LocalSigningFailure.archive }
+            archive = source
+        }
+#else
+        guard let source = try? Archive(url: ipa, accessMode: .read) else { throw LocalSigningFailure.archive }
+        archive = source
+#endif
         let preflight = try Self.preflightArchiveEntries(archive)
         var files: [(Entry, URL)] = []
         var appRoots = Set<String>()
@@ -248,12 +275,14 @@ struct LocalSigningOperation: Sendable {
             throw LocalSigningFailure.invalidBundleID
         }
         let changedID: String? = replacementBundleID.flatMap { $0 == bundle ? nil : $0 }
-        let didSignWidgets = !widgetPaths.isEmpty || changedID != nil
+        let didSignWidgets = WidgetSigningPlan.useExplicitTargetProfiles(hasExtensions: !widgetPaths.isEmpty,
+            changedBundleID: changedID != nil, preferSeparateProfiles: preferSeparateProfiles)
         if didSignWidgets {
             try WidgetSigningOperation.sign(app: app, widgetPaths: Array(widgetPaths), identity: certificate,
                                             password: password, primary: profile,
                                             additional: WidgetProfileStore.paths(), workspace: working,
-                                            replacementBundleID: changedID)
+                                            replacementBundleID: changedID,
+                                            verifiedKeyReach106: verifiedKeyReach != nil)
         }
 #else
         if replacementBundleID != nil { throw LocalSigningFailure.invalidBundleID }
@@ -266,7 +295,22 @@ struct LocalSigningOperation: Sendable {
 #else
         let effectiveProfile = profile
 #endif
-        // Only normal identity-based signing, with no bundle changes or entitlement overrides.
+        // Ordinary whole-bundle signing, no Bundle ID changes or custom
+        // entitlement overrides; the device determines installation eligibility.
+#if IPA_WATCH_WIDGET_SIGNING
+        let ordinaryTargets: [WidgetSigningOperation.OrdinaryExtensionVerification]
+        if widgetPaths.isEmpty { ordinaryTargets = [] }
+        else {
+            do {
+                ordinaryTargets = try WidgetSigningOperation.prepareOrdinaryExtensions(
+                    app: app, widgetPaths: Array(widgetPaths), profile: effectiveProfile, identity: certificate, password: password)
+            } catch let known as WidgetSigningError {
+                throw known
+            } catch {
+                throw OrdinarySigningDiagnostic(stage: .preflight, error: error)
+            }
+        }
+#endif
         let embedded = app.appendingPathComponent("embedded.mobileprovision")
         do {
             if fm.fileExists(atPath: embedded.path) { try fm.removeItem(at: embedded) }
@@ -287,6 +331,17 @@ struct LocalSigningOperation: Sendable {
               signedInfo["CFBundleIdentifier"] as? String == bundle,
               fm.fileExists(atPath: app.appendingPathComponent("_CodeSignature/CodeResources").path)
         else { throw LocalSigningFailure.verification }
+#if IPA_WATCH_WIDGET_SIGNING
+        if !ordinaryTargets.isEmpty {
+            do {
+                try WidgetSigningOperation.verifyOrdinaryExtensions(app: app, targets: ordinaryTargets, profile: effectiveProfile)
+            } catch let known as WidgetSigningError {
+                throw known
+            } catch {
+                throw OrdinarySigningDiagnostic(stage: .verification, error: error)
+            }
+        }
+#endif
         }
         let file = outputRoot.appendingPathComponent(String(root.dropLast(4)) + "-signed.ipa")
         do {
@@ -307,6 +362,31 @@ struct LocalSigningOperation: Sendable {
 }
 
 struct LocalSigningSource {
+    static let maximumInputBytes: Int64 = 3 * 1024 * 1024 * 1024
+    private static let downloadReserve: UInt64 = 128 * 1024 * 1024
+
+    static func inputSizeFits(_ size: Int64) -> Bool {
+        size > 0 && size <= maximumInputBytes
+    }
+
+    static func inputStorageFits(size: Int64, free: UInt64) -> Bool {
+        guard inputSizeFits(size) else { return false }
+        return free >= UInt64(size) + downloadReserve
+    }
+
+    static func validateInputStorage(size: Int64, at directory: URL) throws {
+        let attributes = try FileManager.default.attributesOfFileSystem(forPath: directory.path)
+        guard let free = attributes[.systemFreeSize] as? NSNumber,
+              inputStorageFits(size: size, free: free.uint64Value) else {
+            throw LocalSigningFailure.inputSpace
+        }
+    }
+
+    static func transferSizeFits(received: Int64, expected: Int64) -> Bool {
+        received >= 0 && received <= maximumInputBytes &&
+            (expected < 0 || expected <= maximumInputBytes)
+    }
+
     let bundleID: String
     let asset: Release.Asset
 
@@ -333,24 +413,59 @@ struct LocalSigningSource {
     }
 
     func download(into directory: URL) async throws -> URL {
+        // This download is disk-backed; reserve capacity even for unknown sizes.
+        try Self.validateInputStorage(size: Self.maximumInputBytes, at: directory)
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
-        config.timeoutIntervalForResource = 300
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-        let (file, response) = try await session.download(from: asset.url, delegate: SecureRedirect())
-        let limit: Int64 = 512 * 1024 * 1024
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              http.url?.scheme?.lowercased() == "https",
-              http.expectedContentLength <= limit,
-              let size = try file.resourceValues(forKeys: [.fileSizeKey]).fileSize,
-              size > 0, Int64(size) <= limit else { throw URLError(.cannotDecodeContentData) }
+        config.timeoutIntervalForRequest = 90
+        config.timeoutIntervalForResource = 30 * 60
         let target = directory.appendingPathComponent("Source.ipa")
-        try FileManager.default.moveItem(at: file, to: target)
-        return target
+        let transfer = BoundedDownload(target: target)
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        let session = URLSession(configuration: config, delegate: transfer, delegateQueue: queue)
+        defer { session.finishTasksAndInvalidate() }
+        return try await transfer.run(session: session, url: asset.url)
     }
 
-    private final class SecureRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    /// Disk-backed delegate with a hard bound during both known-length and
+    /// unknown-length transfers. Never expose a partial file to the signer.
+    private final class BoundedDownload: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+        private let target: URL
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<URL, Error>?
+        private var activeTask: URLSessionDownloadTask?
+        private var cancelled = false
+        // These are accessed only by the serial URLSession delegate queue.
+        private var result: Result<URL, Error>?
+        private var limitExceeded = false
+
+        init(target: URL) { self.target = target }
+
+        func run(session: URLSession, url: URL) async throws -> URL {
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (waiting: CheckedContinuation<URL, Error>) in
+                    lock.lock()
+                    if cancelled {
+                        lock.unlock()
+                        waiting.resume(throwing: CancellationError())
+                        return
+                    }
+                    let task = session.downloadTask(with: url)
+                    continuation = waiting
+                    activeTask = task
+                    task.resume()
+                    lock.unlock()
+                }
+            } onCancel: {
+                self.lock.lock()
+                self.cancelled = true
+                let task = self.activeTask
+                self.lock.unlock()
+                task?.cancel()
+            }
+        }
+
         func urlSession(_ session: URLSession, task: URLSessionTask,
                         willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
                         completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -358,6 +473,49 @@ struct LocalSigningSource {
                 $0.scheme?.lowercased() == "https" && publicURL($0.absoluteString) != nil
             } ?? false
             completionHandler(allowed ? request : nil)
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                        didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
+                        totalBytesExpectedToWrite: Int64) {
+            if !LocalSigningSource.transferSizeFits(received: totalBytesWritten, expected: totalBytesExpectedToWrite) {
+                limitExceeded = true
+                downloadTask.cancel()
+            }
+        }
+
+        func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
+                        didFinishDownloadingTo location: URL) {
+            result = Result {
+                guard let http = downloadTask.response as? HTTPURLResponse,
+                      http.statusCode == 200, let finalURL = http.url,
+                      finalURL.scheme?.lowercased() == "https",
+                      publicURL(finalURL.absoluteString) != nil else { throw URLError(.badServerResponse) }
+                let values = try location.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+                guard values.isRegularFile == true, values.isSymbolicLink != true,
+                      let size = values.fileSize, size > 0 else { throw URLError(.cannotDecodeContentData) }
+                guard LocalSigningSource.inputSizeFits(Int64(size)),
+                      LocalSigningSource.transferSizeFits(received: Int64(size), expected: http.expectedContentLength),
+                      !limitExceeded else { throw LocalSigningFailure.inputLimit }
+                try FileManager.default.moveItem(at: location, to: target)
+                return target
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            lock.lock()
+            let waiting = continuation
+            continuation = nil
+            activeTask = nil
+            let wasCancelled = cancelled
+            lock.unlock()
+            let outcome: Result<URL, Error>
+            if limitExceeded { outcome = .failure(LocalSigningFailure.inputLimit) }
+            else if wasCancelled { outcome = .failure(CancellationError()) }
+            else if let error { outcome = .failure(error) }
+            else { outcome = result ?? .failure(URLError(.cannotDecodeContentData)) }
+            if case .failure = outcome { try? FileManager.default.removeItem(at: target) }
+            waiting?.resume(with: outcome)
         }
     }
 }
@@ -609,7 +767,9 @@ struct LocalSigningPage: View {
     @State private var chosenNames: [Input: String] = [:]
 #if IPA_WATCH_WIDGET_SIGNING
     @State private var widgetMessage: String?
+    @State private var requiredProfileBundleID: String?
     @State private var confirmClearWidgets = false
+    @State private var preferSeparateProfiles = false
 #endif
     @State private var fileMessage: LocalizedStringKey?
     @State private var password = ""
@@ -878,7 +1038,8 @@ struct LocalSigningPage: View {
                 if (try? WidgetProfileStore.paths().isEmpty) == false {
                     Button("Remove saved profiles", role: .destructive) { confirmClearWidgets = true }
                 }
-                Text("App & extension profiles").font(.caption).foregroundStyle(.secondary)
+                Toggle("local-sign-separate-profiles", isOn: $preferSeparateProfiles)
+                Text("local-sign-separate-profiles-help").font(.caption).foregroundStyle(.secondary)
 #endif
                 LocalInstallEnrollmentControls(pickChain: { tlsChainSelection = nil; pickingInput = .tlsChain }, importStatus: tlsChainSelection)
             }
@@ -985,6 +1146,9 @@ struct LocalSigningPage: View {
             Text("local-sign-activity-section")
         } footer: {
             Text("local-sign-system-note")
+#if IPA_WATCH_WIDGET_SIGNING
+            if !preferSeparateProfiles { Text("local-sign-standard-profile-note") }
+#endif
         }
         .listRowBackground(rowBackdrop)
     }
@@ -994,9 +1158,23 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_WIDGET_SIGNING
         if kind == .widgetProfiles {
             do {
-                widgetMessage = "Saved profiles: " + String(try WidgetProfileStore.add(urls))
-                missingAdditionalProfile = false
-                status = "local-sign-profile-added"
+                let savedCount = try WidgetProfileStore.add(urls)
+                widgetMessage = "Saved profiles: " + String(savedCount)
+                if let required = requiredProfileBundleID {
+                    let coverage = try WidgetSigningOperation.savedProfileScopeDiagnostic(bundleID: required)
+                    widgetMessage = "Saved profiles: " + String(savedCount) + ". App ID scopes: " +
+                        coverage.scopes.joined(separator: ", ")
+                    missingAdditionalProfile = !coverage.matches
+                    if coverage.matches {
+                        status = "A current profile scope matches. Tap Sign & Install to verify certificate and permissions."
+                    } else {
+                        status = LocalizedStringKey("No saved current profile covers " + required +
+                            ". Add a matching profile for the same signing certificate (PROFILE-01).")
+                    }
+                } else {
+                    missingAdditionalProfile = false
+                    status = "local-sign-profile-added"
+                }
             }
             catch { widgetMessage = "These profiles could not be saved. Choose valid Apple provisioning profiles." }
             return
@@ -1109,15 +1287,23 @@ struct LocalSigningPage: View {
         do {
             let keys: Set<URLResourceKey> = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
             let values = try selected.resourceValues(forKeys: keys)
-            let maximum = kind == .ipa ? 512 * 1024 * 1024 : 4 * 1024 * 1024
+            let maximum = kind == .ipa ? Int(LocalSigningSource.maximumInputBytes) : 4 * 1024 * 1024
             guard values.isRegularFile == true, values.isSymbolicLink != true,
-                  let length = values.fileSize, length > 0, length <= maximum else {
+                  let length = values.fileSize, length > 0 else {
                 throw LocalSigningFailure.archive
+            }
+            guard length <= maximum else {
+                throw kind == .ipa ? LocalSigningFailure.inputLimit : LocalSigningFailure.archive
+            }
+            if kind == .ipa {
+                try LocalSigningSource.validateInputStorage(size: Int64(length), at: fm.temporaryDirectory)
             }
             try fm.createDirectory(at: staging, withIntermediateDirectories: false,
                                    attributes: [.protectionKey: FileProtectionType.complete,
                                                 .posixPermissions: 0o700])
             try fm.copyItem(at: selected, to: target)
+            let copiedLength = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize
+            guard copiedLength == length else { throw LocalSigningFailure.archive }
             try fm.setAttributes([.protectionKey: FileProtectionType.complete,
                                   .posixPermissions: 0o600], ofItemAtPath: target.path)
             if let previous = inputs[kind] {
@@ -1131,7 +1317,11 @@ struct LocalSigningPage: View {
             status = nil
         } catch {
             try? fm.removeItem(at: staging)
-            fileMessage = "local-sign-open-failed"
+            if let issue = error as? LocalSigningFailure, issue == .inputLimit || issue == .inputSpace {
+                fileMessage = LocalizedStringKey(issue.rawValue)
+            } else {
+                fileMessage = "local-sign-open-failed"
+            }
         }
     }
 
@@ -1291,8 +1481,17 @@ struct LocalSigningPage: View {
         let transport = installTransport
         offerPairedInstall = false
         missingAdditionalProfile = false
+#if IPA_WATCH_WIDGET_SIGNING
+        requiredProfileBundleID = nil
+        widgetMessage = nil
+#endif
         let trimmedBundleID = replacementBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let overrideID: String? = trimmedBundleID.isEmpty ? nil : trimmedBundleID
+#if IPA_WATCH_WIDGET_SIGNING
+        let separateProfiles = preferSeparateProfiles
+#else
+        let separateProfiles = false
+#endif
 #if IPA_WATCH_WIDGET_SIGNING
         if let overrideID, !WidgetSigningPlan.validBundleIdentifier(overrideID) {
             status = "local-sign-invalid-bundle-id"
@@ -1323,7 +1522,11 @@ struct LocalSigningPage: View {
                                                            attributes: [.protectionKey: FileProtectionType.complete])
                     do { ipa = try await chosen.download(into: directory) }
                     catch {
-                        status = "local-sign-source-failed"
+                        if let issue = error as? LocalSigningFailure, issue == .inputLimit || issue == .inputSpace {
+                            status = LocalizedStringKey(issue.rawValue)
+                        } else {
+                            status = "local-sign-source-failed"
+                        }
                         return
                     }
                 } else if let localIPA {
@@ -1354,7 +1557,8 @@ struct LocalSigningPage: View {
                 }
                 let operation = LocalSigningOperation(ipa: ipa, certificate: certificate, profile: profile,
                                                      password: secret, expectedBundleID: chosen?.bundleID,
-                                                     replacementBundleID: overrideID)
+                                                     replacementBundleID: overrideID,
+                                                     preferSeparateProfiles: separateProfiles)
                 let signed = try await operation.run()
                 if exportOnly {
                     file = signed
@@ -1409,9 +1613,14 @@ struct LocalSigningPage: View {
 
             } catch {
 #if IPA_WATCH_WIDGET_SIGNING
+                if let diagnostic = error as? OrdinarySigningDiagnostic {
+                    status = LocalizedStringKey(diagnostic.message)
+                    return
+                }
                 if let problem = error as? WidgetSigningError {
                     switch problem {
                     case .primaryProfileMismatch(let id, let reason, let scope, let savedCount):
+                        requiredProfileBundleID = id
                         missingAdditionalProfile = true
                         switch reason {
                         case .expired:
@@ -1424,6 +1633,7 @@ struct LocalSigningPage: View {
                             status = LocalizedStringKey("The main app provisioning profile does not cover " + id + ". Profile scope: " + scope + ". Additional saved profiles checked: " + String(savedCount) + ". No authorized match (PROFILE-01).")
                         }
                     case .missingWidgetProfile(let id):
+                        requiredProfileBundleID = id
                         missingAdditionalProfile = true
                         status = LocalizedStringKey("Missing compatible provisioning profile for extension " + id + ".")
 
@@ -1433,10 +1643,12 @@ struct LocalSigningPage: View {
                         status = "Could not verify the Apple provisioning profile."
                     case .invalidIdentity:
                         status = "Could not open or validate the saved signing certificate."
-                    case .permissions:
-                        status = "A required app or widget permission is not included in the selected profile."
+                    case .permissions(let id):
+                        requiredProfileBundleID = id
+                        missingAdditionalProfile = true
+                        status = LocalizedStringKey("Required app or extension permissions are missing from matching provisioning profiles for " + id + ". Add a profile that authorizes this target.")
                     case .layout:
-                        status = "This beta supports standard WidgetKit and Share extensions only."
+                        status = "This IPA has an unsupported or malformed extension layout. No changes were installed."
                     case .signing, .verification:
                         status = "Extension signing could not be verified. Nothing was installed."
                     }

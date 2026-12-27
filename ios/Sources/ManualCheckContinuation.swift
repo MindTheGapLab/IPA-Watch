@@ -11,12 +11,21 @@ import UIKit
 final class ManualCheckContinuation {
     static let shared = ManualCheckContinuation()
     private let logger = Logger(subsystem: "org.ipawatch.app", category: "CheckAll")
-    private let identifierPrefix = "org.ipawatch.app.check-all."
+    private var identifierPrefix = "org.ipawatch.app.check-all."
+
+    // A signer may change the bundle ID. Only request the real bundle's
+    // scheduler namespace if its installed Info.plist explicitly allows it.
+    nonisolated static func permittedPrefix(bundleID: String?, allowedIDs: [String]) -> String? {
+        guard let bundleID, !bundleID.isEmpty else { return nil }
+        let prefix = bundleID + ".check-all."
+        return allowedIDs.contains(prefix + "*") ? prefix : nil
+    }
 
     private func identifier(_ id: UUID) -> String { identifierPrefix + id.uuidString }
     private var run: UUID?
     private var systemTask: BGContinuedProcessingTask?
     private var onExpiration: (() -> Void)?
+    private var onStatus: ((String) -> Void)?
     private var status = (completed: 0, total: 1)
 
     private func register(_ id: UUID) -> Bool {
@@ -31,19 +40,28 @@ final class ManualCheckContinuation {
         }
     }
 
-    func begin(expired: @escaping () -> Void) -> UUID? {
-        guard run == nil, UIApplication.shared.applicationState == .active else { return nil }
-        // Some signing tools change the bundle ID without updating its task
-        // identifiers. Such installs still use the legacy grace period.
-        guard Bundle.main.bundleIdentifier == "org.ipawatch.app" else { return nil }
+    func begin(completed: Int, total: Int, statusChanged: @escaping (String) -> Void,
+               expired: @escaping () -> Void) -> UUID? {
+        guard run == nil, UIApplication.shared.applicationState != .background else {
+            statusChanged("check-background-unavailable")
+            return nil
+        }
+        let allowed = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
+        guard let prefix = Self.permittedPrefix(bundleID: Bundle.main.bundleIdentifier, allowedIDs: allowed) else {
+            statusChanged("check-background-bundle-mismatch")
+            return nil
+        }
+        identifierPrefix = prefix
         let id = UUID()
         guard register(id) else {
             logger.notice("Continued check registration failed")
+            statusChanged("check-background-unavailable")
             return nil
         }
         run = id
         onExpiration = expired
-        status = (0, 1)
+        onStatus = statusChanged
+        status = (completed, max(total, 1))
         let request = BGContinuedProcessingTaskRequest(identifier: identifier(id), title: "IPA Watch",
                                                        subtitle: WatchLanguage.text("checking"))
         // Keep the current check running in the foreground while iOS waits
@@ -51,11 +69,14 @@ final class ManualCheckContinuation {
         request.strategy = .queue
         do {
             try BGTaskScheduler.shared.submit(request)
+            statusChanged("check-background-queued")
             return id
         } catch {
             logger.notice("Continued check submission failed with code \((error as NSError).code, privacy: .public)")
             run = nil
             onExpiration = nil
+            onStatus = nil
+            statusChanged("check-background-unavailable")
             return nil
         }
     }
@@ -66,6 +87,7 @@ final class ManualCheckContinuation {
             return
         }
         systemTask = task
+        onStatus?("check-background-running")
         task.expirationHandler = { [weak self] in
             Task { @MainActor in
                 guard let self, self.run == id else { return }
@@ -76,7 +98,9 @@ final class ManualCheckContinuation {
         report(completed: status.completed, total: status.total)
     }
 
-    func isRunning(_ id: UUID) -> Bool { run == id && systemTask != nil }
+    // A queued scheduler request is still valid. Don't discard it when the
+    // short UIKit grace period expires before the OS accepts the request.
+    func isScheduled(_ id: UUID) -> Bool { run == id }
 
     func report(completed: Int, total: Int) {
         status = (completed, max(total, 1))
@@ -88,6 +112,7 @@ final class ManualCheckContinuation {
         guard run == id else { return }
         run = nil
         onExpiration = nil
+        onStatus = nil
         if let task = systemTask {
             systemTask = nil
             task.expirationHandler = nil

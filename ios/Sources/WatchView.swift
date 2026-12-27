@@ -123,42 +123,14 @@ private struct IPAWatchSystemSearch: ViewModifier {
 
 struct WatchView: View {
     @StateObject private var originalThemeAssets = OriginalThemeStore()
-    private static let tubeHausDownloadURL = URL(string: "https://github.com/biolend83/tubehaus/releases/download/app-v2.7.0/TubeHaus-2.7.0-ipad.ipa")!
-
     @ObservedObject private var ipaDownloads = BackgroundIPADownloads.shared
     @State private var downloadsStartedHere: Set<URL> = []
 
-    private var tubeHausDownloadLink: some View {
-        let asset = Release.Asset(name: "TubeHaus-2.7.0-ipad.ipa", url: Self.tubeHausDownloadURL)
-        return VStack(alignment: .leading, spacing: 5) {
-            if let transfer = ipaDownloads.transfers[asset.url] {
-                switch transfer.status {
-                case .downloading(let received, let total):
-                    transferProgress(asset, received: received, total: total)
-                        .accessibilityIdentifier("ipa-watch-tubehaus-progress")
-                case .ready(let file):
-                    readyIPAButton(file)
-                case .failed:
-                    Text("download-failed")
-                        .foregroundStyle(.secondary)
-                        .accessibilityIdentifier("ipa-watch-tubehaus-download-error")
-                    tubeHausStartButton(asset)
-                }
-            } else {
-                tubeHausStartButton(asset)
-            }
-        }
-    }
-
-    private func tubeHausStartButton(_ asset: Release.Asset) -> some View {
-        Button {
-            downloadsStartedHere.insert(asset.url)
-            ipaDownloads.start(asset, installer: .share)
-        } label: {
-            Label("Download IPA (2.7.0)", systemImage: "arrow.down.circle")
-        }
-        .buttonStyle(.borderless)
-        .accessibilityIdentifier("ipa-watch-tubehaus-download")
+    // Never advertise a stale, hard-coded IPA or an expiring redirected asset.
+    // Tracked records use the verified release and platform-specific selection.
+    private var tubeHausReleaseLink: some View {
+        Link("ai-app-release", destination: URL(string: "https://github.com/biolend83/tubehaus/releases")!)
+            .accessibilityIdentifier("ipa-watch-tubehaus-release-page")
     }
 
     private enum Field: Hashable { case repository, version, token, bulk, source, website, discoveryBundle, addSearch, personalAIKey, personalAIBase, personalAIModel }
@@ -203,7 +175,8 @@ struct WatchView: View {
     }
 
     @State private var installConfirmationError: String?
-    @ObservedObject var store: WatchStore
+    @ObservedObject var storePresentation: WatchStorePresentation
+    private var store: WatchStore { storePresentation.store }
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -505,6 +478,7 @@ struct WatchView: View {
     private var themedRoot: some View {
         tabRoot
         .onChange(of: page) { next in
+            storePresentation.protectNavigation()
             if next != .settings {
                 showingNotificationSettings = false
                 showingLibrarySettings = false
@@ -702,7 +676,11 @@ struct WatchView: View {
             field = nil
             versionEditOrder = []
         }
-        .onChange(of: appList) { _ in versionEditOrder = [] }
+        .onChange(of: appList) { _ in
+            storePresentation.protectNavigation()
+            versionEditOrder = []
+        }
+        .onChange(of: presentation?.id) { _ in storePresentation.protectNavigation() }
         .onChange(of: search) { _ in closedAppFoldersDuringSearch.removeAll() }
         .onReceive(store.$updateDestination) { id in
             guard let id, let app = store.apps.first(where: { $0.id == id }) else { return }
@@ -751,11 +729,19 @@ struct WatchView: View {
         }) { item in
             presentationContent(item)
         }
-        .confirmationDialog("remove-catalog", isPresented: Binding(
+        // Present a root alert rather than a row-anchored action sheet. Native
+        // swipe actions can dismiss their row while a dialog is being presented.
+        .alert("remove-catalog", isPresented: Binding(
             get: { pendingCatalogRemoval != nil },
             set: { if !$0 { pendingCatalogRemoval = nil } }
-        ), titleVisibility: .visible, presenting: pendingCatalogRemoval) { key in
-            Button("remove-catalog", role: .destructive) { store.removeCatalog(key) }
+        ), presenting: pendingCatalogRemoval) { key in
+            Button("Cancel", role: .cancel) { pendingCatalogRemoval = nil }
+                .accessibilityIdentifier("ipa-watch-cancel-catalog-remove")
+            Button("remove-catalog", role: .destructive) {
+                store.removeCatalog(key)
+                pendingCatalogRemoval = nil
+            }
+            .accessibilityIdentifier("ipa-watch-confirm-catalog-remove")
         } message: { _ in
             Text("keep-tracked-apps")
         }
@@ -920,6 +906,7 @@ struct WatchView: View {
     private func pageButton(_ target: Page, title: LocalizedStringKey, icon: String, identifier: String,
                             count: Int = 0) -> some View {
         Button {
+            storePresentation.protectNavigation()
             page = target
             tabMotionTarget = target
             tabMotionEvent &+= 1
@@ -1067,17 +1054,15 @@ struct WatchView: View {
     private var usesFixedThemeHeader: Bool { usesCustomTheme && !reduceTransparency }
 
     private var manualCheckButton: some View {
-        let status: LocalizedStringKey = manualCheckStarted != nil ? "checking" :
+        let checking = store.checkingAll || manualCheckStarted != nil
+        let status: LocalizedStringKey = checking ? "checking" :
             manualCheckCompleted ? "check-complete" : ""
         return Button(action: beginManualCheck) {
             HStack(spacing: 6) {
                 Group {
-                    if let started = manualCheckStarted, scenePhase == .active, !reduceMotion {
-                        TimelineView(.animation(minimumInterval: 1.0 / 24.0)) { context in
-                            let elapsed = context.date.timeIntervalSince(started)
-                            Image(systemName: "arrow.clockwise")
-                                .rotationEffect(.degrees(elapsed * 300))
-                        }
+                    if checking {
+                        // Static status, no continuously invalidating 24fps timeline.
+                        Image(systemName: "hourglass")
                     } else {
                         Image(systemName: manualCheckSucceeded ? "checkmark" : "arrow.clockwise")
                     }
@@ -1827,7 +1812,7 @@ struct WatchView: View {
                     showcaseName(name, id: name) { suggestedShowcase(index) }
                     Link(url.host ?? source, destination: url).font(.caption2)
                     if repo == "biolend83/tubehaus" {
-                        tubeHausDownloadLink.font(.caption)
+                        tubeHausReleaseLink.font(.caption)
                     }
                 }
                 Spacer()
@@ -3301,6 +3286,12 @@ struct WatchView: View {
     @ViewBuilder
     private var checkActivity: some View {
         if let progress = store.checkProgress {
+            if let status = store.continuedCheckStatus, progress.active ||
+                status == "check-background-unavailable" || status == "check-background-bundle-mismatch" {
+                Text(LocalizedStringKey(status))
+                    .font(.caption).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ipa-watch-background-check-status")
+            }
             if progress.active {
                 let position = progress.completed
                 let checkingSources = progress.catalogTotal > 0 && position == progress.total
@@ -3628,7 +3619,7 @@ struct WatchView: View {
                 Text(LocalizedStringKey(list == .updates ? "no-updates" : "empty")).foregroundStyle(.secondary)
             } else {
                 ForEach(folders) { folder in
-                    let memberIDs = folder.appIDs
+                    let memberIDs = Set(folder.appIDs)
                     // Resolve by saved record ID so a folder can still show an app whose
                     // source is temporarily unavailable. Never invent missing records.
                     let members = store.apps.filter { app in
@@ -3858,7 +3849,7 @@ struct WatchView: View {
     }
 
     private var folderDisclosureAnimation: Animation? {
-        reduceMotion ? nil : .easeInOut(duration: 0.20)
+        reduceMotion || store.checkingAll ? nil : .easeInOut(duration: 0.20)
     }
 
     @ViewBuilder
@@ -3884,6 +3875,17 @@ struct WatchView: View {
             .buttonStyle(.borderless)
             .accessibilityIdentifier("ipa-watch-source-folder-toggle-" + key)
             .accessibilityValue(Text(LocalizedStringKey(expanded ? "source-options-expanded" : "source-options-collapsed")))
+            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                // Use visual red tint, not a destructive swipe role: SwiftUI
+                // otherwise optimistically removes the row before confirmation.
+                Button {
+                    pendingCatalogRemoval = key
+                } label: {
+                    Label("remove-catalog", systemImage: "trash")
+                }
+                .tint(.red)
+                .accessibilityIdentifier("ipa-watch-swipe-remove-source-" + key)
+            }
             if expanded {
                 catalogFolderContents(apps, key: key)
             }
@@ -4689,9 +4691,6 @@ struct WatchView: View {
             }
             .accessibilityIdentifier("ipa-watch-source-options")
             detailSection("app-detail-technical", key: "technical") {
-                if app.kind == .github && app.repo == "biolend83/tubehaus" {
-                    tubeHausDownloadLink
-                }
                 if app.kind == .source && app.sourceURL == nil {
                     Text("source-snapshot").font(.caption).foregroundStyle(.secondary)
                 }
@@ -5919,6 +5918,11 @@ struct AppIcon: View {
                 Image("ITorrentIcon").resizable().scaledToFill()
             }
             if let data = app.iconData, let image = UIImage(data: data) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else if app.bundleId?.lowercased() == "com.xd.mbp31",
+                      let image = UIImage(named: "MovieBoxProSuggestedIcon") {
+                // Use the same verified bundled catalog artwork in tracked
+                // details even when a website omits its icon or serves a dead URL.
                 Image(uiImage: image).resizable().scaledToFill()
             } else if app.hasKeyReachShowcase, let image = UIImage(named: "KeyReachSuggestedIcon") {
                 Image(uiImage: image).resizable().scaledToFill()

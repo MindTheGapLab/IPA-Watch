@@ -377,18 +377,20 @@ bool ZArchO::BuildCodeSignature(ZSignAsset* pSignAsset,
 		ZSign::GetCodeSignatureExistsCodeSlotsData(m_pSignBase, pCodeSlots1Data, uCodeSlots1DataLength, pCodeSlots256Data, uCodeSlots256DataLength);
 	}
 
-	uint64_t uExecSegFlags = 0;
-	if (MH_EXECUTE == m_uFileType) {
-		if (pSignAsset->m_bAdhoc || pSignAsset->m_bSingleBinary) {
-			uExecSegFlags = CS_EXECSEG_MAIN_BINARY;
-		}
-	}
+	// A provisioned application extension is also an MH_EXECUTE main
+	// binary for its own process. Mark every executable CodeDirectory
+	// correctly; no entitlement or unsigned-execution grant is added here.
+	uint64_t uExecSegFlags = (MH_EXECUTE == m_uFileType) ? CS_EXECSEG_MAIN_BINARY : 0;
 
-	if (!pSignAsset->m_bStrictProvisioned && strEntitlementsSlot.size() > 8 &&
-        NULL != strstr(strEntitlementsSlot.data() + 8, "<key>get-task-allow</key>")) {
-		// TODO: Check if get-task-allow is actually set to true
-		uExecSegFlags |= CS_EXECSEG_MAIN_BINARY | CS_EXECSEG_ALLOW_UNSIGNED;
-	}
+    // Do not treat a false get-task-allow value as a debugging grant.
+    // Preserve normal development signing only when the entitlement is true.
+    if (!pSignAsset->m_bStrictProvisioned && MH_EXECUTE == m_uFileType && strEntitlementsSlot.size() > 8) {
+        jvalue entitlements;
+        if (entitlements.read_plist(pSignAsset->m_strEntitleData) &&
+            entitlements["get-task-allow"].is_bool() && entitlements["get-task-allow"].as_bool()) {
+            uExecSegFlags |= CS_EXECSEG_ALLOW_UNSIGNED;
+        }
+    }
 
 	string strCodeDirectorySlot;
 	string strAltnateCodeDirectorySlot;

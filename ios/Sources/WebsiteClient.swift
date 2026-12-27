@@ -182,8 +182,8 @@ private final class PackageRangeRedirects: NSObject, URLSessionTaskDelegate {
     }
 }
 
-@MainActor
-final class WebsiteClient {
+// Keep bounded network streams and ZIP metadata parsing away from SwiftUI.
+actor WebsiteClient {
     private let session: URLSession
     private var cached: [URL: (expires: Date, value: WebsiteRelease)] = [:]
     private var pending: [URL: Task<WebsiteRelease, Error>] = [:]
@@ -271,12 +271,20 @@ final class WebsiteClient {
         guard range == nil ? http.statusCode == 200 : http.statusCode == 206 else { throw WebsiteError.unavailable }
         if method == "HEAD" || (skipRedirectedIPA && isIPAURL(final)) { return (Data(), http) }
         guard http.expectedContentLength <= Int64(limit) else { throw WebsiteError.unavailable }
+        let data = try await Self.collectBounded(bytes, limit: limit, expected: http.expectedContentLength)
+        return (data, http)
+    }
+
+    // Drain the bounded stream on a generic executor; not one actor hop per byte.
+    private nonisolated static func collectBounded(_ bytes: URLSession.AsyncBytes, limit: Int,
+                                                     expected: Int64) async throws -> Data {
         var data = Data()
+        if expected > 0 { data.reserveCapacity(Int(expected)) }
         for try await byte in bytes {
             if data.count == limit { throw WebsiteError.unavailable }
             data.append(byte)
         }
-        return (data, http)
+        return data
     }
 
     private func resolve(_ url: URL, direct: Bool) async throws -> WebsiteRelease {
@@ -488,8 +496,14 @@ final class WebsiteClient {
             let end = cursor + 46 + nameLength + zipNumber(directory, cursor + 30, 2) + zipNumber(directory, cursor + 32, 2)
             guard end <= directory.count else { throw WebsiteError.invalid }
             let filename = String(decoding: directory[(cursor + 46)..<(cursor + 46 + nameLength)], as: UTF8.self)
-            let matches = nestedPath.map { $0 == filename } ??
-                (filename.range(of: #"^Payload/[^/]+\.app/Info\.plist$"#, options: [.regularExpression, .caseInsensitive]) != nil)
+            let matches: Bool
+            if let nestedPath { matches = nestedPath == filename }
+            else {
+                let parts = filename.split(separator: "/", omittingEmptySubsequences: false)
+                matches = parts.count == 3 && parts[0].lowercased() == "payload" &&
+                    parts[1].count > 4 && parts[1].lowercased().hasSuffix(".app") &&
+                    parts[2].lowercased() == "info.plist"
+            }
             if matches && plist == nil {
                 plist = (filename, cursor, end)
                 if !includeIcon { break }

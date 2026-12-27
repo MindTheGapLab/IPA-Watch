@@ -41,6 +41,33 @@ final class LocalSigningSignatureMetadataTests: XCTestCase {
          ("Payload/Fixture.app/Fixture", .file, Data([0, 1, 2, 3]))]
     }
 
+    #if IPA_WATCH_WIDGET_SIGNING
+    func testOfficialKeyReachAndAltLoadExtensionArchivePreflight() throws {
+        let inputs = [("KeyReach-1.0.6-unsigned", "KeyReach", "dev.keyreach.beta", "KeyReachKeyboard",
+                       "dev.keyreach.beta.keyboard", "com.apple.keyboard-service"),
+                      ("AltLoad", "AltLoad", "com.mirazbakis.altload", "AltLoadWidgets",
+                       "com.mirazbakis.altload.widgets", "com.apple.widgetkit-extension")]
+        for (file, app, rootID, ext, extensionID, point) in inputs {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: file, withExtension: "ipa"))
+            let archive = try Archive(url: url, accessMode: .read)
+            let checked = try LocalSigningOperation.preflightArchiveEntries(archive)
+            XCTAssertGreaterThan(checked.expanded, 0)
+            let base = "Payload/" + app + ".app/"
+            func info(_ path: String) throws -> [String: Any] {
+                let entry = try XCTUnwrap(archive[path])
+                let bytes = try IPAMetadata.extract(archive, entry, limit: 524_288)
+                return try XCTUnwrap(try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any])
+            }
+            XCTAssertEqual(try info(base + "Info.plist")["CFBundleIdentifier"] as? String, rootID)
+            let extensionInfo = try info(base + "PlugIns/" + ext + ".appex/Info.plist")
+            XCTAssertEqual(extensionInfo["CFBundleIdentifier"] as? String, extensionID)
+            let settings = try XCTUnwrap(extensionInfo["NSExtension"] as? [String: Any])
+            XCTAssertEqual(settings["NSExtensionPointIdentifier"] as? String, point)
+            XCTAssertTrue(WidgetSigningPlan.supportsExtensionPoint(point))
+        }
+    }
+    #endif
+
     func testOnlyRecognizedFlatSignatureMetadataPathsAreAllowed() {
         let file = "Signatures/SomeFramework.xcframework-ios.signature"
         XCTAssertEqual(LocalSigningOperation.safeOuterSignaturePath("Signatures/", type: .directory), "Signatures")

@@ -59,6 +59,9 @@ struct TrackedApp: Identifiable, Codable {
     var platform: AppPlatform? = nil
 
     var appPlatform: AppPlatform {
+        // Correct narrowly identified legacy TV records even if an older parser
+        // persisted iOS. The original record key and installed version stay intact.
+        if let known = AppPlatform.knownTVBundle(bundleId) { return known }
         if let platform { return platform }
         // This particular TV companion application installs on the iPhone.
         if repo.lowercased() == "hubzzzgr/sidestore-tvos" { return .iOS }
@@ -111,8 +114,28 @@ struct TrackedApp: Identifiable, Codable {
         guard kind == .source, sourceMissing != true else { return nil }
         return catalogID ?? sourceURL?.absoluteString ?? "legacy-local-catalog"
     }
+    private var knownGenericPublisherName: String? {
+        // A legacy single-app import from a GitHub release asset may have
+        // stored the website hostname as both its title and source label.
+        // Correct presentation only; don't mutate its source/variant identity.
+        if repo.lowercased() == "biolend83/tubehaus" ||
+            ["io.github.biolend83.tubehaus", "io.github.biolend83.tubehaus.tv"].contains(bundleId?.lowercased() ?? "") {
+            return "TubeHaus"
+        }
+        return nil
+    }
+
+    private func genericSourceLabel(_ value: String?) -> Bool {
+        guard let value else { return true }
+        let clean = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return clean.isEmpty || clean == sourceURL?.host?.lowercased() ||
+            ["github.com", "release-assets.githubusercontent.com"].contains(clean)
+    }
+
     var catalogTitle: String {
-        catalogLabel ?? sourceURL?.host ?? WatchLanguage.text("local-catalog")
+        let label = catalogLabel ?? sourceURL?.host
+        if genericSourceLabel(label), let knownGenericPublisherName { return knownGenericPublisherName }
+        return label ?? WatchLanguage.text("local-catalog")
     }
     var catalogVariant: String? { bundleId.map { sourceVariant($0, name ?? "", platform: appPlatform) } }
 
@@ -157,6 +180,9 @@ struct TrackedApp: Identifiable, Codable {
     var displayIconURL: URL? {
         if let iconURL { return iconURL }
         if let sourceIconURL { return sourceIconURL }
+        if knownGenericPublisherName == "TubeHaus" {
+            return publicURL("https://raw.githubusercontent.com/biolend83/tubehaus/ios-app/ios/app/Assets.xcassets/AppIcon.appiconset/icon-1024.png")
+        }
         let repositoryIcons = [
             "mengangs/ipadn": "https://raw.githubusercontent.com/mengangs/ipadn/HEAD/iPadn-iOS/iPadn/Resources/Assets.xcassets/AppIcon.appiconset/icon-1024.png",
             "openminis/ictrl": "https://raw.githubusercontent.com/OpenMinis/iCTRL/HEAD/iCTRLApp/Assets.xcassets/AppIcon.appiconset/icon_1024x1024.png",
@@ -196,6 +222,10 @@ struct TrackedApp: Identifiable, Codable {
         return labels.isEmpty ? release.versionLabel : labels.joined(separator: " / ")
     }
     var displayName: String {
+        if (genericSourceLabel(name) || name == "tubehaus"), let knownGenericPublisherName {
+            if let sourceDisplayName, !genericSourceLabel(sourceDisplayName) { return sourceDisplayName }
+            return knownGenericPublisherName
+        }
         if let sourceDisplayName, name == nil || name == sourceURL?.host ||
             (sourceURL?.host == "ipa.ameer.app" && name == "IPA_Ameer") { return sourceDisplayName }
         return name ?? repo.split(separator: "/").last?.replacingOccurrences(of: "[-_]+", with: " ", options: .regularExpression) ?? bundleId ?? ""
@@ -337,6 +367,26 @@ struct TrackedApp: Identifiable, Codable {
         }
         return before != [installed, installedBuild, installedTweak, installedTweakBuild, versionLayout]
     }
+    // Only a stable GitHub release with the exact previously verified asset
+    // identity may reuse a package inspection. Mutable website/source URLs,
+    // replaced assets, rolling builds, and missing validators still require
+    // a fresh bounded ZIP inspection. Signing/install verifies separately.
+    func reusableReleasePackage(_ candidate: Release, asset: Release.Asset) -> VerifiedPackage? {
+        guard kind == .github, candidate.rolling == nil, let previous = latest,
+              previous.rolling == nil, previous.tag == candidate.tag,
+              previous.build == candidate.build, previous.baseVersion == candidate.baseVersion,
+              previous.tweakVersion == candidate.tweakVersion, previous.tweakBuild == candidate.tweakBuild,
+              let verified = previous.verifiedPackage, verified.assetURL == asset.url,
+              let earlier = previous.assets.first(where: { $0.url == asset.url }),
+              githubURL(asset.url), let assetID = asset.assetID, assetID > 0,
+              earlier.assetID == assetID, let updatedAt = asset.updatedAt, !updatedAt.isEmpty,
+              earlier.updatedAt == updatedAt, earlier.digest == asset.digest,
+              AppPlatform.matches(verified, expected: appPlatform),
+              (bundleId.map { $0.caseInsensitiveCompare(verified.bundleID) == .orderedSame } ?? true)
+        else { return nil }
+        return verified
+    }
+
     var origin: AppOrigin {
         switch kind {
         case .github: return .github
@@ -346,13 +396,15 @@ struct TrackedApp: Identifiable, Codable {
         }
     }
     var hasUpdate: Bool {
-        guard let release else { return false }
+        // Untracked catalog entries cannot have an installed update. Avoid
+        // parsing versions, platform and package metadata for thousands of them.
+        guard isInstalled, let release else { return false }
         if isTVOS, release.verifiedPackage?.platform != .tvOS { return false }
         if (kind == .github || (kind == .source && !release.assets.isEmpty)) &&
             release.verifiedPackage == nil && release.rolling == nil { return false }
         if let bundleId, let verified = release.verifiedPackage,
            bundleId.caseInsensitiveCompare(verified.bundleID) != .orderedSame { return false }
-        return isInstalled && comparison(with: release) == .update
+        return comparison(with: release) == .update
     }
 
     func ipaReviewKey(_ reason: String) -> String? {

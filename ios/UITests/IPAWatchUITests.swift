@@ -2257,6 +2257,57 @@ XCTAssertEqual(info.label.lowercased(), "app info")
         }
     }
 
+    func testSourceFolderSwipeOffersConfirmedRemoval() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["--test-inline-catalog", UUID().uuidString, "--test-reset-folders",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US",
+                               "-ipa-watch-language", "en", "-ipa-watch-theme", "aurora"]
+        app.launch()
+        let sources = app.buttons["ipa-watch-glass-sources"]
+        reveal(sources, in: app)
+        sources.tap()
+        let folder = app.buttons["ipa-watch-source-folder-toggle-inline-catalog"]
+        XCTAssertTrue(folder.waitForExistence(timeout: 8))
+        folder.swipeLeft()
+        let action = app.buttons["ipa-watch-swipe-remove-source-inline-catalog"].firstMatch
+        let fallback = app.buttons["Remove source"].firstMatch
+        let swipeAction = action.exists ? action : fallback
+        XCTAssertTrue(swipeAction.waitForExistence(timeout: 5))
+        swipeAction.tap()
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.waitForExistence(timeout: 15), "Swipe must show explicit confirmation")
+        // Modal alerts can hide underlying accessibility elements; the cancel
+        // path below proves that the source remains until confirmed.
+        // UIKit may expose nested accessibility buttons for a single alert action
+        // (the same identifier and label at both levels). Resolve the first
+        // hittable indexed action within the presented alert, then verify dismissal.
+        let cancelMatches = alert.buttons.matching(identifier: "ipa-watch-cancel-catalog-remove")
+        XCTAssertTrue(cancelMatches.firstMatch.waitForExistence(timeout: 10))
+        guard let cancel = cancelMatches.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("Cancel must be a real tappable alert action")
+            return
+        }
+        cancel.tap()
+        let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: alert)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed)
+        XCTAssertTrue(folder.waitForExistence(timeout: 10), "Cancel must preserve the source folder")
+        if !action.isHittable && !fallback.isHittable { folder.swipeLeft() }
+        let remove = action.isHittable ? action : fallback
+        XCTAssertTrue(remove.waitForExistence(timeout: 10))
+        remove.tap()
+        XCTAssertTrue(alert.waitForExistence(timeout: 15))
+        let confirmMatches = alert.buttons.matching(identifier: "ipa-watch-confirm-catalog-remove")
+        XCTAssertTrue(confirmMatches.firstMatch.waitForExistence(timeout: 10))
+        guard let confirmAction = confirmMatches.allElementsBoundByIndex.first(where: { $0.isHittable }) else {
+            XCTFail("Remove must be a real tappable alert action")
+            return
+        }
+        confirmAction.tap()
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: folder)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed)
+    }
+
     func testSourcesAddSourceReportsFormatErrorsWithoutSaving() {
         continueAfterFailure = false
         let app = XCUIApplication()

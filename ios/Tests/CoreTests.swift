@@ -4,6 +4,47 @@ import UIKit
 @testable import IPAWatch
 
 final class CoreTests: XCTestCase {
+    func testStableAssetReuseRequiresExactVerifiedGitHubIdentity() throws {
+        let url = try XCTUnwrap(URL(string: "https://github.com/owner/app/releases/download/v2.0/App.ipa"))
+        let asset = Release.Asset(name: "App.ipa", url: url, assetID: 123,
+                                  digest: "sha256:fixture", updatedAt: "2026-12-25T10:00:00Z")
+        var previous = Release(tag: "v2.0", url: url, assets: [asset], build: "20")
+        previous.verifiedPackage = VerifiedPackage(bundleID: "com.example.app", version: "2.0", build: "20", assetURL: url, platform: .iOS)
+        var app = TrackedApp(repo: "owner/app", installed: "1.0", latest: previous, bundleId: "com.example.app", platform: .iOS)
+        XCTAssertEqual(app.reusableReleasePackage(previous, asset: asset)?.build, "20")
+        var changed = asset
+        changed.assetID = 124
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: changed))
+        changed = asset
+        changed.updatedAt = "2026-12-25T11:00:00Z"
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: changed))
+        changed = asset
+        changed.digest = "sha256:changed"
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: changed))
+        changed = asset
+        changed.updatedAt = nil
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: changed))
+        var newRelease = previous
+        newRelease.build = "21"
+        XCTAssertNil(app.reusableReleasePackage(newRelease, asset: asset))
+        app.bundleId = "com.example.other"
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: asset))
+        app.bundleId = "com.example.app"
+        app.provider = .source
+        XCTAssertNil(app.reusableReleasePackage(previous, asset: asset))
+    }
+
+    func testContinuedCheckRequiresActualPermittedBundleNamespace() {
+        if #available(iOS 26.0, *) {
+            XCTAssertEqual(ManualCheckContinuation.permittedPrefix(bundleID: "org.ipawatch.app",
+                allowedIDs: ["org.ipawatch.app.refresh", "org.ipawatch.app.check-all.*"]), "org.ipawatch.app.check-all.")
+            XCTAssertNil(ManualCheckContinuation.permittedPrefix(bundleID: "signed.custom.bundle",
+                allowedIDs: ["org.ipawatch.app.check-all.*"]))
+            XCTAssertEqual(ManualCheckContinuation.permittedPrefix(bundleID: "signed.custom.bundle",
+                allowedIDs: ["signed.custom.bundle.check-all.*"]), "signed.custom.bundle.check-all.")
+        }
+    }
+
 #if IPA_WATCH_LOCAL_SIGNING
     func testSigningUpdateSelectsOnlyOneEligibleAssetOrVerifiedVariant() throws {
         let root = try XCTUnwrap(URL(string: "https://example.org/releases/"))

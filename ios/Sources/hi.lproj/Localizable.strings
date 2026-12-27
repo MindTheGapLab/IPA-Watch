@@ -461,3 +461,13 @@
 "tracking-platform-auto" = "स्वचालित";
 "tracking-tvos-download" = "tvOS IPA डाउनलोड करें";
 "tracking-tvos-note" = "Apple TV पर इंस्टॉल किए गए संस्करण को ट्रैक करें। tvOS IPA को FlareStore से अलग डाउनलोड और इंस्टॉल करें, इस iPhone पर नहीं।";
+
+"check-background-queued" = "iOS की बैकग्राउंड अनुमति की प्रतीक्षा…";
+"check-background-running" = "iOS बैकग्राउंड जाँच सक्रिय";
+"check-background-unavailable" = "iOS ने अतिरिक्त बैकग्राउंड समय नहीं दिया। ऐप फिर खोलने पर जाँच जारी होगी।";
+"check-background-bundle-mismatch" = "बैकग्राउंड कार्य के पहचानकर्ता इंस्टॉल किए गए ऐप से मेल नहीं खाते। ऐप खोलने पर जाँच जारी होगी।";
+"local-sign-input-limit" = "डाउनलोड या चुनी गई IPA फ़ाइल 3 GB से बड़ी है (IPA-05)।";
+"local-sign-input-space" = "IPA सुरक्षित रूप से डाउनलोड या आयात करने के लिए जगह कम है (IPA-06)।";
+"local-sign-separate-profiles" = "एक्सटेंशन के लिए अलग मिलते प्रोफ़ाइल";
+"local-sign-separate-profiles-help" = "वैकल्पिक: हर एक्सटेंशन के लिए मिलता प्रोफ़ाइल चुनें। सामान्य हस्ताक्षर एक सत्यापित प्रोफ़ाइल उपयोग करता है।";
+"local-sign-standard-profile-note" = "सामान्य हस्ताक्षर ऐप और एक्सटेंशन के लिए चुना प्रोफ़ाइल उपयोग करता है। क्षमताएँ प्रोफ़ाइल पर निर्भर हैं; iOS स्थापना सत्यापित करता है।";

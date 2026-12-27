@@ -461,3 +461,13 @@
 "tracking-platform-auto" = "Automático";
 "tracking-tvos-download" = "Descargar IPA de tvOS";
 "tracking-tvos-note" = "Sigue la versión instalada en Apple TV. Descarga e instala la IPA de tvOS por separado con FlareStore, no en este iPhone.";
+
+"check-background-queued" = "Esperando la ejecución en segundo plano de iOS…";
+"check-background-running" = "Comprobación en segundo plano activa";
+"check-background-unavailable" = "iOS no concedió tiempo adicional en segundo plano. La comprobación continúa al reabrir la app.";
+"check-background-bundle-mismatch" = "Los identificadores de tareas no coinciden con la app instalada. La comprobación continúa al reabrirla.";
+"local-sign-input-limit" = "El IPA descargado o seleccionado supera 3 GB (IPA-05).";
+"local-sign-input-space" = "No hay espacio suficiente para descargar o importar el IPA con seguridad (IPA-06).";
+"local-sign-separate-profiles" = "Perfiles separados para extensiones";
+"local-sign-separate-profiles-help" = "Opcional: usa un perfil compatible para cada extensión. La firma estándar usa un perfil verificado.";
+"local-sign-standard-profile-note" = "La firma estándar usa el perfil seleccionado para la app y sus extensiones. Las capacidades dependen del perfil; iOS verifica la instalación.";
