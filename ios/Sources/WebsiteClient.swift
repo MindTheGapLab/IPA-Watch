@@ -12,6 +12,7 @@ struct WebsiteRelease {
     var build: String? = nil
     var iconData: Data? = nil
     var verifiedPackage: VerifiedPackage? = nil
+    var platform: AppPlatform? = nil
 }
 
 func isAppStoreURL(_ url: URL) -> Bool {
@@ -341,7 +342,7 @@ final class WebsiteClient {
             found.bundleID = websiteText(info["CFBundleIdentifier"])
             if let version = packageVersion, version == found.version,
                let build = buildNumber(info["CFBundleVersion"]), let bundle = found.bundleID {
-                found.verifiedPackage = VerifiedPackage(bundleID: bundle, version: version, build: build, assetURL: asset.url)
+                found.verifiedPackage = VerifiedPackage(bundleID: bundle, version: version, build: build, assetURL: asset.url, platform: AppPlatform.plist(info))
             }
         }
         found.checked = .now
@@ -353,7 +354,7 @@ final class WebsiteClient {
         return WebsiteRelease(name: websiteText(info["CFBundleDisplayName"] ?? info["CFBundleName"]),
                               version: declaredVersion(info["CFBundleShortVersionString"]),
                               bundleID: websiteText(info["CFBundleIdentifier"]),
-                              build: buildNumber(info["CFBundleVersion"]), iconData: icon)
+                              build: buildNumber(info["CFBundleVersion"]), iconData: icon, platform: AppPlatform.plist(info))
     }
 
     func verifyPackage(_ asset: Release.Asset) async throws -> VerifiedPackage {
@@ -361,7 +362,7 @@ final class WebsiteClient {
         guard let bundle = websiteText(info["CFBundleIdentifier"]),
               let version = declaredVersion(info["CFBundleShortVersionString"]),
               let build = buildNumber(info["CFBundleVersion"]) else { throw WebsiteError.packageMetadata }
-        return VerifiedPackage(bundleID: bundle, version: version, build: build, assetURL: asset.url)
+        return VerifiedPackage(bundleID: bundle, version: version, build: build, assetURL: asset.url, platform: AppPlatform.plist(info))
     }
 
     func verifyCombinedNightly(_ release: Release) async throws -> Release {

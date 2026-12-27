@@ -96,6 +96,9 @@ struct AppShowcasePage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(verbatim: app.displayName).font(.title2.bold())
                         .accessibilityIdentifier("ipa-watch-showcase-title")
+                    if app.isTVOS {
+                        Label("Apple TV (tvOS)", systemImage: "appletv").font(.caption).foregroundStyle(.secondary)
+                    }
                     if app.hasKeyReachShowcase {
                         Text(verbatim: "3amer al3otaibi").foregroundStyle(.secondary)
                     } else if let developer = app.developerName, !developer.isEmpty {
@@ -119,6 +122,9 @@ struct AppShowcasePage: View {
             ViewThatFits(in: .horizontal) {
                 HStack { actions }.fixedSize(horizontal: true, vertical: false)
                 VStack(alignment: .leading) { actions }
+            }
+            if app.isTVOS {
+                Text("tracking-tvos-note").font(.caption).foregroundStyle(.secondary)
             }
             if let updateDestination {
                 NavigationLink {

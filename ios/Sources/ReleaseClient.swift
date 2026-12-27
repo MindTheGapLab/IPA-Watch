@@ -26,6 +26,15 @@ enum ReleaseChannel: String, Codable, CaseIterable, Hashable {
     }
 }
 
+func repositoryIPA(_ asset: Release.Asset, repo: String, platform: AppPlatform) -> Bool {
+    guard githubURL(asset.url) else { return false }
+    // The SideStore-tvOS companion itself is an iPhone application.
+    if repo == "hubzzzgr/sidestore-tvos" { return platform == .iOS && isAppIPA(asset.name) }
+    if platform == .iOS { return isAppIPA(asset.name) }
+    return isPlatformIPA(asset.name, url: asset.url, platform: platform,
+                         defaultPlatform: AppPlatform.hint(repo) ?? .iOS)
+}
+
 func tubeHausAppReleaseTag(_ tag: String) -> Bool {
     tag.lowercased().hasPrefix("app-v") && VersionParts(String(tag.dropFirst(4))) != nil
 }
@@ -157,22 +166,24 @@ final class ReleaseClient {
     }
 
     func check(_ repo: String, cached: Release?, feed: Release?, channel: ReleaseChannel,
-               refresh: Bool = false) async -> ReleaseResult {
+               refresh: Bool = false, platform: AppPlatform = .iOS) async -> ReleaseResult {
         guard let repo = repository(repo) else { return ReleaseResult(warning: .missing) }
-        let key = repo + ":" + channel.rawValue
+        let key = repo + ":" + channel.rawValue + ":" + platform.rawValue
         if let existing = pending[key] { return await existing.value }
-        let task = Task { await resolve(repo, cached: cached, feed: feed, channel: channel, refresh: refresh) }
+        let task = Task { await resolve(repo, cached: cached, feed: feed, channel: channel, refresh: refresh, platform: platform) }
         pending[key] = task
         defer { pending[key] = nil }
         return await task.value
     }
 
-    private func resolve(_ repo: String, cached: Release?, feed: Release?, channel: ReleaseChannel, refresh: Bool) async -> ReleaseResult {
+    private func resolve(_ repo: String, cached: Release?, feed: Release?, channel: ReleaseChannel, refresh: Bool, platform: AppPlatform) async -> ReleaseResult {
         let now = clock()
         if let blockedUntil, blockedUntil <= now { self.blockedUntil = nil }
         let current = cached.flatMap { release in
-            release.channel == channel && (repo != "biolend83/tubehaus" ||
-                tubeHausAppReleaseTag(release.tag) && release.assets.contains { isAppIPA($0.name) }) ? release : nil
+            release.channel == channel &&
+                (platform == .iOS || release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }) &&
+                (repo != "biolend83/tubehaus" ||
+                 tubeHausAppReleaseTag(release.tag) && release.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }) ? release : nil
         }
         if !refresh, let cached = current, let checked = cached.checked, (0..<900).contains(now.timeIntervalSince(checked)) {
             return ReleaseResult(release: cached)
@@ -180,11 +191,14 @@ final class ReleaseClient {
         let warning: WatchError
         do {
             if let blockedUntil, blockedUntil > now { throw WatchError.limited }
-            return ReleaseResult(release: try await fetchRelease(repo, cached: current, channel: channel))
+            return ReleaseResult(release: try await fetchRelease(repo, cached: current, channel: channel, platform: platform))
         } catch {
             warning = (error as? WatchError) ?? .failed
             if [.missing, .unauthorized, .forbidden].contains(warning) { return ReleaseResult(warning: warning) }
         }
+        // Atom/redirect lacks package assets. Never guess an Apple TV release
+        // from a mixed repository's tag when the API could not verify platform.
+        if platform == .tvOS { return ReleaseResult(warning: warning) }
         if let feed, feed.channel == channel, (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag(feed.tag)),
            let checked = feed.checked, (0..<300).contains(now.timeIntervalSince(checked)) {
             return ReleaseResult(feed: feed, warning: warning)
@@ -247,7 +261,7 @@ final class ReleaseClient {
         return result
     }
 
-    private func fetchRelease(_ repo: String, cached: Release?, channel: ReleaseChannel) async throws -> Release {
+    private func fetchRelease(_ repo: String, cached: Release?, channel: ReleaseChannel, platform: AppPlatform) async throws -> Release {
         let url = URL(string: "https://api.github.com/repos/\(repo)/releases?per_page=100")!
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
         request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
@@ -277,11 +291,13 @@ final class ReleaseClient {
         guard let decoded = releases.first(where: {
             guard !$0.draft, githubURL($0.url),
                   channel.matches($0.tag, prerelease: $0.prerelease, title: $0.name ?? "", repo: repo) else { return false }
-            if repo != "biolend83/tubehaus" { return true }
-            // This repository releases TV wrappers and iPhone/iPad builds under separate tags.
-            return tubeHausAppReleaseTag($0.tag) && $0.assets.contains { isAppIPA($0.name) && githubURL($0.url) }
+            if repo != "biolend83/tubehaus" && platform == .iOS { return true }
+            // An Apple TV record only sees releases with a relevant TV IPA,
+            // never the latest iPhone/desktop release from the same repository.
+            return (repo != "biolend83/tubehaus" || tubeHausAppReleaseTag($0.tag)) &&
+                $0.assets.contains { repositoryIPA($0, repo: repo, platform: platform) }
         }) else { throw WatchError.missing }
-        let assets = decoded.assets.filter { isAppIPA($0.name) && githubURL($0.url) }
+        let assets = decoded.assets.filter { repositoryIPA($0, repo: repo, platform: platform) }
         let baseVersion = repo == "faroukbmiled/ryukgram" ? ryukGramBase(decoded) : nil
         var rolling: NightlyBuild?
         if channel == .nightly {

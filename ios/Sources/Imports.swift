@@ -24,17 +24,68 @@ func bulkSourceURLs(_ input: String) -> [URL] {
     }
 }
 
-func isAppIPA(_ name: String) -> Bool {
+// Keep isAppIPA as the iPhone/iPad filter used by signing/download paths.
+enum AppPlatform: String, Codable, Hashable, CaseIterable {
+    case iOS, tvOS
+
+    var label: String { self == .tvOS ? "Apple TV (tvOS)" : "iPhone / iPad (iOS)" }
+
+    static func hint(_ text: String?) -> AppPlatform? {
+        guard let text else { return nil }
+        // Only recognize explicit platform tokens, not generic application names
+        // such as VyseTV or mentions of the TV in a marketing description.
+        let value = text.lowercased()
+        if value.range(of: #"(?:^|[^a-z0-9])(?:tvos|appletvos|appletv|apple[-_. ]tv|nuviotvos)(?=$|[^a-z0-9])"#,
+                       options: .regularExpression) != nil { return .tvOS }
+        if value.range(of: #"(?:^|[^a-z0-9])(?:ios|iphoneos|iphone|ipad|ipados)(?=$|[^a-z0-9])"#,
+                       options: .regularExpression) != nil { return .iOS }
+        return nil
+    }
+
+    static func plist(_ info: [String: Any]) -> AppPlatform? {
+        let values = (info["CFBundleSupportedPlatforms"] as? [String] ?? []) +
+            [info["DTPlatformName"] as? String ?? ""]
+        let platforms = Set(values.compactMap { hint($0) })
+        return platforms.count == 1 ? platforms.first : nil
+    }
+
+    static func matches(_ package: VerifiedPackage, expected: AppPlatform) -> Bool {
+        // Older cached iOS packages did not have a recorded platform. A TV
+        // package must positively identify tvOS from its own Info.plist.
+        expected == .tvOS ? package.platform == .tvOS : package.platform != .tvOS
+    }
+}
+
+func isProductionIPA(_ name: String) -> Bool {
     guard name.lowercased().hasSuffix(".ipa") else { return false }
     let stem = String(name.dropLast(4))
-    // Exclude test bundles and platform-specific builds that are not iPhone/iPad app IPAs.
     return stem.range(of: #"(?:ui[-_. ]?tests?|unit[-_. ]?tests?|test[-_. ]?runner|xctest)"#,
                       options: [.regularExpression, .caseInsensitive]) == nil &&
         stem.range(of: #"(?:^|[-_. ])(?:runner|tests?)(?=$|[-_. ])"#,
                    options: [.regularExpression, .caseInsensitive]) == nil &&
-        stem.range(of: #"Tests(?:Runner)?$"#, options: .regularExpression) == nil &&
-        stem.range(of: #"(?:^|[-_. ])(?:tvos|appletv|apple[-_. ]?tv)(?=$|[-_. ])"#,
-                   options: [.regularExpression, .caseInsensitive]) == nil
+        stem.range(of: #"Tests(?:Runner)?$"#, options: .regularExpression) == nil
+}
+
+func isAppIPA(_ name: String) -> Bool {
+    isProductionIPA(name) && AppPlatform.hint(name) != .tvOS
+}
+
+func isPlatformIPA(_ name: String, url: URL, platform: AppPlatform,
+                   defaultPlatform: AppPlatform = .iOS) -> Bool {
+    guard isProductionIPA(name) else { return false }
+    let explicit = AppPlatform.hint(name) ?? AppPlatform.hint(url.path)
+    return (explicit ?? defaultPlatform) == platform
+}
+
+func declaredCatalogPlatform(_ item: [String: Any]) -> AppPlatform? {
+    for key in ["platform", "platforms", "supportedPlatforms", "operatingSystem"] {
+        if let text = item[key] as? String, let hint = AppPlatform.hint(text) { return hint }
+        if let values = item[key] as? [String] {
+            let hints = Set(values.compactMap { AppPlatform.hint($0) })
+            if hints.count == 1 { return hints.first }
+        }
+    }
+    return nil
 }
 
 func bulkRepositories(_ input: String) -> [String] {
@@ -44,8 +95,9 @@ func bulkRepositories(_ input: String) -> [String] {
         .filter { seen.insert($0).inserted }
 }
 
-func sourceVariant(_ bundleID: String, _ label: String) -> String {
-    bundleID.lowercased() + "|" + label.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+func sourceVariant(_ bundleID: String, _ label: String, platform: AppPlatform = .iOS) -> String {
+    bundleID.lowercased() + "|" + label.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased() +
+        (platform == .tvOS ? "|tvos" : "")
 }
 
 enum SourceCatalogLimits {
@@ -63,19 +115,22 @@ func sourceApps(_ data: Data, url: URL? = nil, filename: String? = nil) throws -
     var seen: Set<String> = []
     let catalogID = url?.absoluteString ?? filename.map { "file:" + $0.lowercased() } ?? "legacy-local-catalog"
     let catalogName = (json["name"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url?.host ?? filename
-    return try apps.compactMap { value in
+    return try apps.flatMap { value -> [TrackedApp] in
         guard let app = value as? [String: Any],
               let bundleId = app["bundleIdentifier"] as? String, !bundleId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let name = app["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              seen.insert(sourceVariant(bundleId, name)).inserted else { return nil }
-        guard seen.count <= SourceCatalogLimits.uniqueApps else { throw ImportError.sourceTooLarge }
+              let name = app["name"] as? String, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return [] }
+        let defaultPlatform = declaredCatalogPlatform(app) ?? AppPlatform.hint(name) ??
+            declaredCatalogPlatform(json) ?? AppPlatform.hint(catalogName) ?? AppPlatform.hint(url?.path) ?? .iOS
         let versions = (app["versions"] as? [[String: Any]] ?? []) + [app]
-        let releases: [Release] = versions.prefix(500).compactMap { version in
+        let releases: [(AppPlatform, Release)] = versions.prefix(500).compactMap { version in
             guard let tag = version["version"] as? String, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   let link = version["downloadURL"] as? String, let download = publicURL(link, base: url),
                   version["hidden"] as? Bool != true else { return nil }
             let filename = download.lastPathComponent
-            if filename.lowercased().hasSuffix(".ipa"), !isAppIPA(filename) { return nil }
+            if filename.lowercased().hasSuffix(".ipa"), !isProductionIPA(filename) { return nil }
+            let platform = declaredCatalogPlatform(version) ?? AppPlatform.hint(filename) ??
+                AppPlatform.hint(download.path) ?? defaultPlatform
             let manifest = ["json", "plist", "xml"].contains(download.pathExtension.lowercased())
             let asset = filename.lowercased().hasSuffix(".ipa") ? filename : name + ".ipa"
             let website = ((app["website"] ?? json["website"]) as? String).flatMap { publicURL($0, base: url) }
@@ -84,20 +139,27 @@ func sourceApps(_ data: Data, url: URL? = nil, filename: String? = nil) throws -
             let notes = version["localizedDescription"] as? String ?? version["versionDescription"] as? String
             let subtitle = tag == (app["version"] as? String) ? app["subtitle"] as? String : nil
             let tweak = version["tweakVersion"] as? String ?? (officialRyuk ? ryukGramTweak(notes) ?? ryukGramTweak(subtitle) : nil)
-            return Release(tag: tag, url: website ?? url ?? download,
+            return (platform, Release(tag: tag, url: website ?? url ?? download,
                            assets: manifest ? [] : [Release.Asset(name: asset, url: download)],
                            checked: Date(), source: "source", build: buildNumber(version["buildVersion"]),
                            baseVersion: version["baseVersion"] as? String, tweakVersion: tweak,
-                           tweakBuild: buildNumber(version["tweakBuildVersion"]), manifestURL: manifest ? download : nil)
+                           tweakBuild: buildNumber(version["tweakBuildVersion"]), manifestURL: manifest ? download : nil))
         }
         let iconURL = (app["iconURL"] as? String).flatMap { publicURL($0, base: url) }
-        return TrackedApp(repo: "", installed: "", latest: releases.first, channel: .stable,
-                          key: "source:" + catalogID + "|" + sourceVariant(bundleId, name), provider: .source,
-                          name: name, bundleId: bundleId, developerName: app["developerName"] as? String,
-                          developerURL: (app["website"] as? String).flatMap { publicURL($0, base: url) },
-                          iconURL: iconURL, sourceURL: url,
-                          catalogID: catalogID, catalogLabel: catalogName,
-                          showcase: AppShowcase.fromCatalog(app, base: url))
+        let platforms = releases.isEmpty ? [defaultPlatform] :
+            AppPlatform.allCases.filter { platform in releases.contains { $0.0 == platform } }
+        return try platforms.compactMap { platform -> TrackedApp? in
+            let variant = sourceVariant(bundleId, name, platform: platform)
+            guard seen.insert(variant).inserted else { return nil }
+            guard seen.count <= SourceCatalogLimits.uniqueApps else { throw ImportError.sourceTooLarge }
+            return TrackedApp(repo: "", installed: "", latest: releases.first { $0.0 == platform }?.1, channel: .stable,
+                              key: "source:" + catalogID + "|" + variant, provider: .source,
+                              name: name, bundleId: bundleId, developerName: app["developerName"] as? String,
+                              developerURL: (app["website"] as? String).flatMap { publicURL($0, base: url) },
+                              iconURL: iconURL, sourceURL: url,
+                              catalogID: catalogID, catalogLabel: catalogName,
+                              showcase: AppShowcase.fromCatalog(app, base: url), platform: platform)
+        }
     }
 }
 
@@ -169,6 +231,7 @@ struct IPAMetadata {
     var developerURL: URL? = nil
     var commit: String? = nil
     var combinedLiveContainer = false
+    var platform: AppPlatform? = nil
 
     static func read(_ url: URL) throws -> IPAMetadata {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -226,7 +289,7 @@ struct IPAMetadata {
         }
         return IPAMetadata(name: name, bundleId: bundle, version: version?.isEmpty == false ? version : nil,
                            build: build, icon: icon, developerName: developer, developerURL: website,
-                           commit: packageCommit(plist), combinedLiveContainer: combined)
+                           commit: packageCommit(plist), combinedLiveContainer: combined, platform: AppPlatform.plist(plist))
     }
 
     private static func iconStem(_ name: String) -> String {
@@ -297,7 +360,7 @@ enum InventoryScanSelection {
     }
 
     static func trackedBundleIDs(_ apps: [TrackedApp]) -> Set<String> {
-        Set(apps.filter(\.inMyApps).compactMap { app in
+        Set(apps.filter { $0.inMyApps && !$0.isTVOS }.compactMap { app in
             // Explicit installed identity takes priority. Only fall back to
             // locally imported or previously verified package metadata.
             // Never classify by app name or accept unrelated catalog entries.

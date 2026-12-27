@@ -439,18 +439,25 @@
 
 "notification-update-available-format" = "اپ ڈیٹ دستیاب ہے: %@";
 
-"whats-new-beta-signing-title" = "آسان سائننگ اور انسٹالیشن (بیٹا)";
+"whats-new-beta-signing-title" = "آرکائیو مطابقت";
 
-"whats-new-beta-signing-detail" = "واضح اسکرین، اختیاری پیئرنگ انسٹالیشن اور ان زپ کرنے کے بعد 3 GB تک کی IPA فائلیں۔ کچھ ایکسٹینشنز ابھی معاونت یافتہ نہیں۔";
+"whats-new-beta-signing-detail" = "سائننگ کی حفاظتی جانچ برقرار رکھتے ہوئے معروف دستخطی میٹاڈیٹا کی معاونت۔";
 
-"whats-new-beta-scan-title" = "تیز تر جانچ اور بہتر اسکین";
+"whats-new-beta-scan-title" = "Apple TV اپ ڈیٹ ٹریکنگ";
 
-"whats-new-beta-scan-detail" = "جانچ دوبارہ شروع کریں اور ایسی ایپس تلاش یا فلٹر کریں جنہیں ٹریک نہیں کیا گیا۔";
+"whats-new-beta-scan-detail" = "tvOS ریلیز کو iPhone ایپس سے الگ ٹریک کریں اور مطابقت رکھنے والا انسٹالر استعمال کریں۔";
 
-"whats-new-beta-discover-title" = "ایپس دریافت کرنے کے مزید طریقے";
+"whats-new-beta-discover-title" = "بڑے سورس کیٹلاگ";
 
-"whats-new-beta-discover-detail" = "وسیع زمرے، مزید تجاویز اور واضح اپ ڈیٹ اطلاعات۔";
+"whats-new-beta-discover-detail" = "حدود اور مکرر اندراجات کی صفائی کے ساتھ AppTesters جیسے بڑے کیٹلاگ کی معاونت۔";
 
-"whats-new-beta-appearance-title" = "بہتر شکل اور AI تلاش";
+"whats-new-beta-appearance-title" = "تھیم کے مطابق اپ ڈیٹ شیٹس";
 
-"whats-new-beta-appearance-detail" = "فل اسکرین تھیمز اور آسان AI ایجنٹ انتخاب۔";
+"whats-new-beta-appearance-detail" = "پیکیج، سائننگ اور ڈاؤن لوڈ کی پیش رفت کے کارڈ منتخب تھیم کے مطابق ہیں۔";
+
+
+// Apple TV update tracking
+"tracking-platform" = "پلیٹ فارم";
+"tracking-platform-auto" = "خودکار";
+"tracking-tvos-download" = "tvOS IPA ڈاؤن لوڈ کریں";
+"tracking-tvos-note" = "Apple TV پر نصب ورژن ٹریک کریں۔ tvOS IPA کو FlareStore سے الگ ڈاؤن لوڈ اور نصب کریں، اس iPhone پر نہیں۔";

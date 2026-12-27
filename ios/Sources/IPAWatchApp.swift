@@ -414,16 +414,20 @@ final class WatchStore: ObservableObject {
         if syncBadge { syncNotifications() }
     }
 
-    func add(_ input: String, installed: String, channel: ReleaseChannel, name: String? = nil) -> String? {
+    func add(_ input: String, installed: String, channel: ReleaseChannel, name: String? = nil,
+             platform: AppPlatform? = nil) -> String? {
         guard let repo = repository(input) else { notice = "invalid"; return nil }
-        guard !apps.contains(where: { $0.repo == repo }) else { notice = "duplicate"; return nil }
+        let selected = platform ?? (repo == "hubzzzgr/sidestore-tvos" ? .iOS : AppPlatform.hint(repo) ?? .iOS)
+        guard !apps.contains(where: { $0.repo == repo && $0.appPlatform == selected }) else { notice = "duplicate"; return nil }
         notice = nil
-        var app = TrackedApp(repo: repo, installed: installed, latest: nil, channel: channel, name: name)
+        var key: String? = selected == .tvOS ? repo + "|tvos" : nil
+        if apps.contains(where: { $0.id == (key ?? repo) }) { key = repo + "|" + selected.rawValue }
+        var app = TrackedApp(repo: repo, installed: installed, latest: nil, channel: channel, key: key, name: name, platform: selected)
         app.normalizeInstalled()
         apps.append(app)
         save()
         Task { await scheduleBackground() }
-        return repo
+        return app.id
     }
 
     func showcaseMetadata(_ app: TrackedApp) async -> AppShowcase? {
@@ -436,7 +440,7 @@ final class WatchStore: ObservableObject {
         if isAppStoreURL(url) { return await websites.appStoreShowcase(url, bundleID: app.bundleId) }
         guard let variant = app.catalogVariant else { return nil }
         let label = app.sourceEntryName ?? app.displayName
-        let match = app.bundleId.map { sourceVariant($0, label) } ?? variant
+        let match = app.bundleId.map { sourceVariant($0, label, platform: app.appPlatform) } ?? variant
         let entries = try? await sources.read(url)
         return entries?.first { $0.catalogVariant == match }?.showcase
     }
@@ -456,12 +460,12 @@ final class WatchStore: ObservableObject {
     func trackSearchResult(_ candidate: DiscoveryCandidate, installed: String) -> String? {
         guard let repo = candidate.repo, repository(candidate.url.absoluteString) == repo,
               let bundle = candidate.bundleID, candidate.release != nil else { return nil }
-        let variant = sourceVariant(bundle, candidate.name)
+        let variant = sourceVariant(bundle, candidate.name, platform: candidate.appPlatform)
         guard !apps.contains(where: { $0.inMyApps && $0.catalogVariant == variant }) else {
             notice = "already-tracked"
             return nil
         }
-        guard let id = add(repo, installed: installed, channel: .stable, name: candidate.name),
+        guard let id = add(repo, installed: installed, channel: .stable, name: candidate.name, platform: candidate.appPlatform),
               let index = apps.firstIndex(where: { $0.id == id }) else { return nil }
         apps[index].bundleId = bundle
         apps[index].sourceAddedBundleID = true
@@ -576,7 +580,7 @@ final class WatchStore: ObservableObject {
             notice = "invalid"
             return nil
         }
-        if let other = apps.firstIndex(where: { $0.id != id && $0.repo == repo }) {
+        if let other = apps.firstIndex(where: { $0.id != id && $0.repo == repo && $0.appPlatform == apps[index].appPlatform }) {
             let imported = apps[index]
             if let currentBundle = apps[other].bundleId, currentBundle.lowercased() != imported.bundleId?.lowercased() {
                 notice = "bundle-mismatch"
@@ -677,7 +681,7 @@ final class WatchStore: ObservableObject {
         var seenURLs = Set<URL>()
         var seenVersions = Set<String>()
         var choices: [InstalledVersionChoice] = []
-        let advertised = assets.filter { isAppIPA($0.name) && publicURL($0.url.absoluteString) != nil }
+        let advertised = assets.filter { (app.isTVOS ? isProductionIPA($0.name) : isAppIPA($0.name)) && publicURL($0.url.absoluteString) != nil }
         let cached = verified.map { package in
             Release.Asset(name: package.assetURL.lastPathComponent, url: package.assetURL)
         }.filter { publicURL($0.url.absoluteString) != nil }
@@ -689,7 +693,8 @@ final class WatchStore: ObservableObject {
             } else {
                 package = try? await websites.verifyPackage(asset)
             }
-            guard let package, let choice = InstalledVersionChoice(package: package, expectedBundle: expected,
+            guard let package, AppPlatform.matches(package, expected: app.appPlatform),
+                  let choice = InstalledVersionChoice(package: package, expectedBundle: expected,
                                                                     assetName: asset.name),
                   seenVersions.insert(choice.id).inserted else { continue }
             choices.append(choice)
@@ -698,25 +703,26 @@ final class WatchStore: ObservableObject {
     }
 
     func verifyInstallPackage(_ asset: Release.Asset, for id: String) async -> VerifiedPackage? {
-        guard let app = apps.first(where: { $0.id == id }),
+        guard let app = apps.first(where: { $0.id == id }), !app.isTVOS,
               let metadata = try? await websites.verifyPackage(asset),
+              AppPlatform.matches(metadata, expected: .iOS),
               let bundle = app.bundleId ?? app.release?.verifiedPackage?.bundleID,
               bundle.caseInsensitiveCompare(metadata.bundleID) == .orderedSame else { return nil }
         return metadata
     }
 
     func verifyDownloadedPackage(_ file: URL, asset: Release.Asset, for id: String) async -> VerifiedPackage? {
-        guard let app = apps.first(where: { $0.id == id }),
+        guard let app = apps.first(where: { $0.id == id }), !app.isTVOS,
               let bundle = app.bundleId ?? app.release?.verifiedPackage?.bundleID else { return nil }
         let metadata = await Task.detached { try? IPAMetadata.read(file) }.value
-        guard let metadata, let version = metadata.version, let build = metadata.build,
+        guard let metadata, let version = metadata.version, let build = metadata.build, metadata.platform != .tvOS,
               bundle.caseInsensitiveCompare(metadata.bundleId) == .orderedSame else { return nil }
         if let index = apps.firstIndex(where: { $0.id == id }), apps[index].iconData == nil, apps[index].iconURL == nil,
            apps[index].sourceIconURL == nil, let icon = metadata.icon {
             apps[index].iconData = icon
             save()
         }
-        return VerifiedPackage(bundleID: metadata.bundleId, version: version, build: build, assetURL: asset.url)
+        return VerifiedPackage(bundleID: metadata.bundleId, version: version, build: build, assetURL: asset.url, platform: metadata.platform)
     }
 
     func recordVerifiedInstallation(_ package: VerifiedPackage, for id: String) {
@@ -1142,6 +1148,7 @@ final class WatchStore: ObservableObject {
             defaults.set(rejectedSourceLinks, forKey: Self.rejectedSourceLinksKey)
             return false
         }
+        guard candidate.appPlatform == app.appPlatform else { return reject("ipa-package-mismatch") }
         var selection = candidate
         if candidate.kind == .source {
             guard let original = candidate.entry, original.sourceURL == candidate.url,
@@ -1174,6 +1181,7 @@ final class WatchStore: ObservableObject {
                     if let verify { package = try await verify(asset) }
                     else { package = try await websites.verifyPackage(asset) }
                     guard package.assetURL == asset.url,
+                          AppPlatform.matches(package, expected: app.appPlatform),
                           package.bundleID.caseInsensitiveCompare(bundle) == .orderedSame,
                           versionStatus(package.version, release.baseVersion ?? release.tag) == .current,
                           release.build.map({ $0 == package.build }) ?? true else {
@@ -1202,12 +1210,14 @@ final class WatchStore: ObservableObject {
         guard let index = apps.firstIndex(where: { $0.id == id }),
               [AppProvider.github, .source, .website].contains(candidate.kind) else { return false }
         var app = apps[index]
+        guard app.appPlatform == candidate.appPlatform else { return false }
+        app.platform = candidate.appPlatform
         if let original = app.bundleId, let incoming = candidate.bundleID,
            original.lowercased() != incoming.lowercased() { return false }
         if app.bundleId == nil, let bundle = candidate.bundleID { app.bundleId = bundle; app.sourceAddedBundleID = true }
-        let identity = candidate.entry?.catalogVariant ?? app.bundleId.map { sourceVariant($0, app.name ?? candidate.name) }
+        let identity = candidate.entry?.catalogVariant ?? app.bundleId.map { sourceVariant($0, app.name ?? candidate.name, platform: app.appPlatform) }
         let duplicate = apps.firstIndex { other in
-            guard other.id != id else { return false }
+            guard other.id != id, other.appPlatform == app.appPlatform else { return false }
             switch candidate.kind {
             case .source:
                 return other.id == candidate.entry?.id ||
@@ -1268,6 +1278,7 @@ final class WatchStore: ObservableObject {
 
     func unlinkUpdateSource(_ id: String) {
         guard let index = apps.firstIndex(where: { $0.id == id }) else { return }
+        apps[index].platform = apps[index].appPlatform
         apps[index].key = id
         apps[index].repo = ""
         apps[index].provider = .ipa
@@ -1321,7 +1332,7 @@ final class WatchStore: ObservableObject {
             let id = entry.bundleId
             let key = "ipa:" + id.lowercased()
             let index: Int
-            if let match = installationMatch(bundleID: id, name: entry.name) ?? apps.firstIndex(where: { $0.id == key }) {
+            if let match = installationMatch(bundleID: id, name: entry.name) ?? apps.firstIndex(where: { $0.id == key && !$0.isTVOS }) {
                 index = match
             } else if entry.originalBundleIdentifier != nil,
                       let match = installationMatch(bundleID: entry.bundleIdentifier, name: entry.name),
@@ -1370,7 +1381,7 @@ final class WatchStore: ObservableObject {
               let match = verifiedAutomaticSource(app, candidates: sourceSuggestions[id] ?? []),
               !apps.contains(where: { other in
                   guard other.id != id, other.inMyApps else { return false }
-                  if let repo = match.repo { return other.repo == repo }
+                  if let repo = match.repo { return other.repo == repo && other.appPlatform == app.appPlatform }
                   return other.sourceURL == match.url && other.catalogVariant == app.catalogVariant
               }) else { return }
         _ = replaceUpdateSource(match, for: id)
@@ -1496,6 +1507,7 @@ final class WatchStore: ObservableObject {
             app.catalogID = entry.catalogID ?? app.catalogID
             app.catalogLabel = entry.catalogLabel ?? app.catalogLabel
             app.sourceMissing = nil
+            app.platform = entry.appPlatform
             app.showcase = entry.showcase
             if app.latest == nil || (refreshUntracked && !app.inMyApps) {
                 app.latest = entry.latest
@@ -1516,8 +1528,10 @@ final class WatchStore: ObservableObject {
         return entries.count
     }
 
-    private func installationMatch(bundleID: String, name: String?) -> Int? {
-        let candidates = apps.indices.filter { apps[$0].bundleId?.lowercased() == bundleID.lowercased() }
+    private func installationMatch(bundleID: String, name: String?, platform: AppPlatform = .iOS) -> Int? {
+        let candidates = apps.indices.filter {
+            apps[$0].appPlatform == platform && apps[$0].bundleId?.lowercased() == bundleID.lowercased()
+        }
         let named = name.map { label in candidates.filter { discoveryIdentity(apps[$0].name) == discoveryIdentity(label) } } ?? candidates
         let tracked = named.filter { apps[$0].inMyApps }
         return tracked.first { apps[$0].canCheck } ?? tracked.first ??
@@ -1528,7 +1542,7 @@ final class WatchStore: ObservableObject {
         guard !bundleID.isEmpty else { return false }
         let label = discoveryIdentity(name)
         return apps.contains { app in
-            guard app.inMyApps, discoveryIdentity(app.displayName) == label else { return false }
+            guard app.inMyApps, app.appPlatform == (AppPlatform.hint(name) ?? AppPlatform.hint(source.path) ?? .iOS), discoveryIdentity(app.displayName) == label else { return false }
             if let existingID = app.bundleId { return existingID.lowercased() == bundleID.lowercased() }
             // A legacy record may not yet have a bundle ID. Only match the same saved source and name.
             return app.sourceURL == source
@@ -1540,7 +1554,7 @@ final class WatchStore: ObservableObject {
             notice = "already-tracked"
             return true
         }
-        let identity = sourceVariant(bundleID, name)
+        let identity = sourceVariant(bundleID, name, platform: AppPlatform.hint(name) ?? AppPlatform.hint(source.path) ?? .iOS)
         if let existing = apps.first(where: { $0.inMyApps && $0.catalogVariant == identity }) {
             notice = "already-tracked"
             return true
@@ -1603,6 +1617,7 @@ final class WatchStore: ObservableObject {
     func removeCatalog(_ key: String) {
         apps.removeAll { $0.catalogGroup == key && !$0.inMyApps }
         for index in apps.indices where apps[index].catalogGroup == key {
+            apps[index].platform = apps[index].appPlatform
             if apps[index].monitorUpdates == true { apps[index].trackedExplicit = true }
             apps[index].catalogID = nil
             apps[index].sourceURL = nil
@@ -1613,9 +1628,10 @@ final class WatchStore: ObservableObject {
     }
 
     private func mergeIPA(_ metadata: IPAMetadata) -> String {
-        let matched = metadata.bundleId == "com.kdt.livecontainer"
-            ? apps.firstIndex { $0.bundleId == metadata.bundleId && $0.isCombinedLiveContainer == metadata.combinedLiveContainer }
-            : installationMatch(bundleID: metadata.bundleId, name: metadata.name)
+        let platform = metadata.platform ?? .iOS
+        let matched = metadata.bundleId == "com.kdt.livecontainer" && platform == .iOS
+            ? apps.firstIndex { !$0.isTVOS && $0.bundleId == metadata.bundleId && $0.isCombinedLiveContainer == metadata.combinedLiveContainer }
+            : installationMatch(bundleID: metadata.bundleId, name: metadata.name, platform: platform)
         if let index = matched {
             apps[index].importedName = metadata.name
             apps[index].importedBundleId = metadata.bundleId
@@ -1630,12 +1646,12 @@ final class WatchStore: ObservableObject {
             return apps[index].id
         }
         let name = metadata.combinedLiveContainer ? "LiveContainer + SideStore" : metadata.name
-        let id = "ipa:" + sourceVariant(metadata.bundleId, name)
+        let id = "ipa:" + sourceVariant(metadata.bundleId, name, platform: platform)
         apps.append(TrackedApp(repo: "", installed: "", latest: nil, channel: .stable,
                                key: id, provider: .ipa, name: name, bundleId: metadata.bundleId,
                                developerName: metadata.developerName, developerURL: metadata.developerURL,
                                iconData: metadata.icon, importedVersion: metadata.version, importedBuild: metadata.build,
-                               importedCommit: metadata.commit))
+                               importedCommit: metadata.commit, platform: platform))
         if metadata.combinedLiveContainer { apps[apps.count - 1].preferredIPAName = "LiveContainer+SideStore.ipa" }
         return id
     }
@@ -1744,13 +1760,14 @@ final class WatchStore: ObservableObject {
                 let matches = matchingCatalogReleases(entries, for: app)
                 sourceMetadata = matches.count == 1 ? matches.first : nil
                 if let entry = sourceMetadata, var release = entry.latest {
-                    if url == SourceDiscovery.stremioCatalog, entry.bundleId == "com.stremio.pal",
+                    if !app.isTVOS, url == SourceDiscovery.stremioCatalog, entry.bundleId == "com.stremio.pal",
                        release.manifestURL != nil, release.assets.isEmpty,
                        release.tag.range(of: #"^\d+(\.\d+)+$"#, options: .regularExpression) != nil,
                        let build = release.build, build.range(of: #"^\d+$"#, options: .regularExpression) != nil,
                        let download = URL(string: "https://dl.strem.io/apple/\(release.tag)b\(build)/ios/stremio_iOS.ipa") {
                         let asset = Release.Asset(name: "stremio_iOS.ipa", url: download)
                         if let package = try? await readPackage(asset, batch: packageBatch),
+                           AppPlatform.matches(package, expected: .iOS),
                            package.bundleID == entry.bundleId, package.version == release.tag, package.build == build {
                             release.assets = [asset]
                             release.verifiedPackage = package
@@ -1758,10 +1775,14 @@ final class WatchStore: ObservableObject {
                     } else if let asset = app.selectedPackage(release) {
                         do {
                             let package = try await readPackage(asset, batch: packageBatch)
-                            if let bundle = app.bundleId, package.bundleID.caseInsensitiveCompare(bundle) != .orderedSame {
+                            if !AppPlatform.matches(package, expected: app.appPlatform) ||
+                                (app.bundleId.map { package.bundleID.caseInsensitiveCompare($0) != .orderedSame } ?? false) ||
+                                (app.isTVOS && (versionStatus(package.version, release.baseVersion ?? release.tag) != .current ||
+                                    !(release.build.map { $0 == package.build } ?? true))) {
                                 verificationError = "ipa-package-mismatch"
+                            } else {
+                                release.verifiedPackage = package
                             }
-                            release.verifiedPackage = package
                         }
                         catch { verificationError = ipaVerificationReason(error) }
                     }
@@ -1776,7 +1797,7 @@ final class WatchStore: ObservableObject {
             }
         } else {
             var checked = await client.check(app.repo, cached: app.latest, feed: app.feed,
-                                             channel: app.selectedChannel, refresh: refresh)
+                                             channel: app.selectedChannel, refresh: refresh, platform: app.appPlatform)
             guard !Task.isCancelled else { return false }
             if var release = checked.release, release.rolling != nil {
                 if app.isCombinedLiveContainer {
@@ -1796,13 +1817,17 @@ final class WatchStore: ObservableObject {
                             guard let bundle = presentation.bundleID, let version = presentation.version,
                                   let build = presentation.build else { throw WebsiteError.packageMetadata }
                             release.verifiedPackage = VerifiedPackage(bundleID: bundle, version: version,
-                                                                      build: build, assetURL: selected.url)
+                                                                      build: build, assetURL: selected.url, platform: presentation.platform)
                             if app.bundleId.map({ $0.caseInsensitiveCompare(bundle) == .orderedSame }) ?? true,
                                let icon = presentation.iconData { verifiedIcon = (selected.url, icon) }
                         } else {
                             release.verifiedPackage = try await readPackage(selected, batch: packageBatch)
                         }
                     } catch { verificationError = ipaVerificationReason(error) }
+                }
+                if let package = release.verifiedPackage, !AppPlatform.matches(package, expected: app.appPlatform) {
+                    release.verifiedPackage = nil
+                    verificationError = "ipa-package-mismatch"
                 }
                 checked.release = release
             }
@@ -1819,6 +1844,7 @@ final class WatchStore: ObservableObject {
                 if matches.count == 1, let entry = matches.first, var release = entry.latest,
                    let asset = app.selectedPackage(release),
                    let package = try? await readPackage(asset, batch: packageBatch),
+                   AppPlatform.matches(package, expected: app.appPlatform),
                    package.bundleID.caseInsensitiveCompare(bundle) == .orderedSame,
                    versionStatus(package.version, release.baseVersion ?? release.tag) == .current,
                    release.build.map({ $0 == package.build }) ?? true {
@@ -1852,6 +1878,7 @@ final class WatchStore: ObservableObject {
             apps[index].sourceEntryName = entry.name
         }
         if let sourceMetadata {
+            apps[index].platform = sourceMetadata.appPlatform
             apps[index].sourceDisplayName = sourceMetadata.name
             apps[index].showcase = sourceMetadata.showcase
             apps[index].sourceIconURL = sourceMetadata.iconURL ?? apps[index].sourceIconURL

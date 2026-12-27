@@ -233,9 +233,9 @@ final class SourceCatalogTests: XCTestCase {
     }
 
     func testCatalogCountsUniqueAppsAfterDeduplicationAndBoundsRawEntries() throws {
-        let catalog = (0..<832).map { entry(name: "App \($0)", bundle: "com.example.app\($0)") }
-        let repeated = (0..<11_000).map { catalog[$0 % catalog.count] }
-        XCTAssertEqual(try sourceApps(catalogData(name: "Large catalog", apps: repeated)).count, 832)
+        let catalog = (0..<833).map { entry(name: "App \($0)", bundle: "com.example.app\($0)") }
+        let repeated = (0..<11_075).map { catalog[$0 % catalog.count] }
+        XCTAssertEqual(try sourceApps(catalogData(name: "Large catalog", apps: repeated)).count, 833)
         let tooManyRecords = Array(repeating: catalog[0], count: SourceCatalogLimits.rawEntries + 1)
         XCTAssertThrowsError(try sourceApps(catalogData(name: "Oversized catalog", apps: tooManyRecords))) { error in
             guard case ImportError.sourceTooLarge = error else {
@@ -347,5 +347,101 @@ final class SourceCatalogTests: XCTestCase {
         XCTAssertEqual(entries.first?.provider, .source)
         XCTAssertEqual(entries.first?.catalogID, url.absoluteString)
         XCTAssertFalse(entries.first?.inMyApps == true)
+    }
+}
+
+extension SourceCatalogTests {
+    func testTVOSCatalogSameBundleAndNameRemainSeparate() throws {
+        // Stremio uses com.stremio.pal on both platforms.
+        let data = Data("""
+        {"name":"Mixed catalog","apps":[{"name":"Stremio","bundleIdentifier":"com.stremio.pal",
+        "versions":[{"version":"2.2.0","downloadURL":"https://dl.strem.io/apple/2.2.0b30/ios/stremio_iOS.ipa"},
+        {"version":"2.1.4","buildVersion":"29","downloadURL":"https://dl.strem.io/apple/2.1.4b29/tvos/stremio_tvOS.ipa"}]}]}
+        """.utf8)
+        let entries = try sourceApps(data, url: URL(string: "https://example.com/mixed.json"))
+        XCTAssertEqual(entries.count, 2)
+        let ios = try XCTUnwrap(entries.first { !$0.isTVOS })
+        let tv = try XCTUnwrap(entries.first(where: \.isTVOS))
+        XCTAssertEqual(ios.latest?.tag, "2.2.0")
+        XCTAssertEqual(tv.latest?.tag, "2.1.4")
+        XCTAssertEqual(tv.latest?.build, "29")
+        XCTAssertNotEqual(ios.id, tv.id)
+        XCTAssertFalse(ios.sameTrackedRecord(as: tv))
+        XCTAssertTrue(ios.isDistinctVariant(from: tv))
+        XCTAssertEqual(matchingCatalogReleases(entries, for: tv).map(\.id), [tv.id])
+        XCTAssertEqual(matchingCatalogReleases(entries, for: ios).map(\.id), [ios.id])
+        XCTAssertFalse(InventoryScanSelection.trackedBundleIDs([TrackedApp(repo: "", installed: "2.1.4",
+            latest: tv.latest, name: "Stremio", bundleId: "com.stremio.pal", platform: .tvOS)]).contains("com.stremio.pal"))
+    }
+
+    func testTVOSNuvioAndVyseCatalogsPreserveExistingRecords() throws {
+        let fixtures: [(String, String, String, String)] = [
+            ("NuvioTVOS", "com.pyksel.nuviotvos", "3.6.0", "https://github.com/bobsupra/NuvioTVOS/releases/download/tvos-beta-3.6.0/NuvioTV-3.6.0-unsigned-release.ipa"),
+            ("VyseTV tvOS", "com.vyse.vyseTv", "1.1.8", "https://example.com/VyseTV-tvOS.ipa"),
+            ("Stremio", "com.stremio.pal", "2.1.4", "https://dl.strem.io/apple/2.1.4b29/tvos/stremio_tvOS.ipa")
+        ]
+        let sources = [
+            "https://raw.githubusercontent.com/bobsupra/NuvioTVOS/main/apps.json",
+            "https://updates.vysetv.cc/altstore.json",
+            "https://gorlev.github.io/stremio-altstore/stremio-tvos.json"
+        ]
+        for ((name, bundle, version, address), source) in zip(fixtures, sources) {
+            let url = try XCTUnwrap(URL(string: source))
+            let data = try JSONSerialization.data(withJSONObject: ["apps": [
+                ["name": name, "bundleIdentifier": bundle, "versions": [["version": version, "downloadURL": address]]]
+            ]])
+            let entry = try XCTUnwrap(sourceApps(data, url: url).first)
+            // Existing 1.3.8 keys were source URL + bundle/name, with no platform suffix.
+            let originalKey = "source:" + source + "|" + sourceVariant(bundle, name)
+            let legacy = TrackedApp(repo: "", installed: version, latest: nil, key: originalKey,
+                provider: .source, name: name, bundleId: bundle, sourceURL: url,
+                catalogID: source)
+            XCTAssertTrue(entry.isTVOS)
+            XCTAssertEqual(entry.latest?.tag, version)
+            XCTAssertTrue(legacy.isTVOS)
+            XCTAssertEqual(legacy.id, originalKey)
+            XCTAssertTrue(legacy.isSameCatalogEntry(as: entry))
+            XCTAssertEqual(matchingCatalogReleases([entry], for: legacy).map(\.id), [entry.id])
+        }
+    }
+
+    func testTVOSPackagePlatformMustBeVerifiedBeforeComparingVersions() throws {
+        XCTAssertEqual(AppPlatform.plist(["CFBundleSupportedPlatforms":["AppleTVOS"]]), .tvOS)
+        XCTAssertEqual(AppPlatform.plist(["DTPlatformName":"appletvos"]), .tvOS)
+        XCTAssertEqual(AppPlatform.plist(["CFBundleSupportedPlatforms":["iPhoneOS"]]), .iOS)
+        XCTAssertNil(AppPlatform.plist([:]))
+        let url = URL(string: "https://example.com/stremio-tvOS.ipa")!
+        var release = Release(tag: "2.1.4", url: url, assets: [.init(name: "stremio-tvOS.ipa", url: url)], build: "29")
+        var app = TrackedApp(repo: "", installed: "2.1.4", latest: release,
+            provider: .source, name: "Stremio", bundleId: "com.stremio.pal", installedBuild: "28", platform: .tvOS)
+        XCTAssertFalse(app.hasUpdate)
+        XCTAssertEqual(app.comparison(with: release), .unknown)
+        release.verifiedPackage = VerifiedPackage(bundleID: "com.stremio.pal", version: "2.1.4", build: "29", assetURL: url, platform: .iOS)
+        app.latest = release
+        XCTAssertFalse(app.hasUpdate)
+        XCTAssertEqual(app.comparison(with: release), .unknown)
+        release.verifiedPackage?.platform = .tvOS
+        app.latest = release
+        XCTAssertTrue(app.hasUpdate)
+        XCTAssertEqual(app.comparison(with: release), .update)
+        app.installedBuild = "29"
+        XCTAssertEqual(app.comparison(with: release), .current)
+        #if IPA_WATCH_LOCAL_SIGNING
+        XCTAssertNil(LocalSigningSource(app: app))
+        #endif
+    }
+
+    func testTVOSMixedGitHubAssetsArePlatformSpecific() {
+        let base = "https://github.com/biolend83/tubehaus/releases/download/app-v3.0.1/"
+        func asset(_ file: String) -> Release.Asset { .init(name: file, url: URL(string: base + file)!) }
+        let ios = asset("TubeHaus-3.0.1-ipad.ipa")
+        let tv = asset("TubeHaus-3.0.1-AppleTV-beta.ipa")
+        let tests = asset("TubeHaus-3.0.1-AppleTV-UITests.ipa")
+        XCTAssertTrue(repositoryIPA(ios, repo: "biolend83/tubehaus", platform: .iOS))
+        XCTAssertFalse(repositoryIPA(ios, repo: "biolend83/tubehaus", platform: .tvOS))
+        XCTAssertFalse(repositoryIPA(tv, repo: "biolend83/tubehaus", platform: .iOS))
+        XCTAssertTrue(repositoryIPA(tv, repo: "biolend83/tubehaus", platform: .tvOS))
+        XCTAssertFalse(repositoryIPA(tests, repo: "biolend83/tubehaus", platform: .tvOS))
+        XCTAssertFalse(TrackedApp(repo: "hubzzzgr/sidestore-tvos", installed: "", latest: nil).isTVOS)
     }
 }

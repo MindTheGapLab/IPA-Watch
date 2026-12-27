@@ -734,18 +734,25 @@
 
 "notification-update-available-format" = "يتوفر تحديث: %@";
 
-"whats-new-beta-signing-title" = "توقيع وتثبيت أسهل (بيتا)";
+"whats-new-beta-signing-title" = "توافق أرشيفات IPA";
 
-"whats-new-beta-signing-detail" = "واجهة أوضح للتوقيع وتثبيت اختياري بالاقتران ودعم ملفات IPA حتى 3 GB بعد فك الضغط. بعض الإضافات غير مدعومة بعد.";
+"whats-new-beta-signing-detail" = "دعم بيانات التوقيع المعروفة مع الحفاظ على فحوص الأمان.";
 
-"whats-new-beta-scan-title" = "فحص أسرع ومسح أذكى";
+"whats-new-beta-scan-title" = "متابعة تحديثات Apple TV";
 
-"whats-new-beta-scan-detail" = "استئناف الفحص الشامل بسلاسة أكبر والبحث في التطبيقات المثبتة وفرز غير المتابَعة.";
+"whats-new-beta-scan-detail" = "تابع إصدارات tvOS بشكل منفصل عن تطبيقات الآيفون وثبّتها باستخدام أداة متوافقة مع التلفزيون.";
 
-"whats-new-beta-discover-title" = "طرق أكثر لاكتشاف التطبيقات";
+"whats-new-beta-discover-title" = "كتالوجات مصادر أكبر";
 
-"whats-new-beta-discover-detail" = "أقسام موسّعة واقتراحات أكثر وتنبيهات تحديث أوضح.";
+"whats-new-beta-discover-detail" = "دعم الكتالوجات الكبيرة مثل AppTesters مع حدود آمنة وإزالة التكرار.";
 
-"whats-new-beta-appearance-title" = "مظهر وبحث ذكي محسّنان";
+"whats-new-beta-appearance-title" = "بطاقات تحديث تتبع الثيم";
 
-"whats-new-beta-appearance-detail" = "ثيمات تملأ الشاشة وخيار أسهل لاختيار وكيل الذكاء الاصطناعي.";
+"whats-new-beta-appearance-detail" = "بطاقات الحزمة والتوقيع وتقدم التنزيل تتبع الثيم المختار.";
+
+
+// Apple TV update tracking
+"tracking-platform" = "المنصة";
+"tracking-platform-auto" = "تلقائي";
+"tracking-tvos-download" = "تنزيل IPA لـ Apple TV";
+"tracking-tvos-note" = "تابع الإصدار المثبّت على Apple TV. نزّل ملف tvOS وثبّته بشكل منفصل عبر FlareStore، وليس على هذا الآيفون.";

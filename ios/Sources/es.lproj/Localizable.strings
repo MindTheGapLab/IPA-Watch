@@ -439,18 +439,25 @@
 
 "notification-update-available-format" = "Actualización disponible: %@";
 
-"whats-new-beta-signing-title" = "Firma e instalación más sencillas (beta)";
+"whats-new-beta-signing-title" = "Compatibilidad de archivos";
 
-"whats-new-beta-signing-detail" = "Interfaz más clara, instalación emparejada opcional e IPA de hasta 3 GB descomprimido. Algunas extensiones aún no son compatibles.";
+"whats-new-beta-signing-detail" = "Admite metadatos de firma reconocidos sin omitir las comprobaciones de seguridad.";
 
-"whats-new-beta-scan-title" = "Comprobaciones más rápidas y escaneo inteligente";
+"whats-new-beta-scan-title" = "Actualizaciones de Apple TV";
 
-"whats-new-beta-scan-detail" = "Reanuda las comprobaciones y busca o filtra apps no seguidas.";
+"whats-new-beta-scan-detail" = "Sigue las versiones de tvOS por separado y usa un instalador compatible.";
 
-"whats-new-beta-discover-title" = "Más formas de descubrir apps";
+"whats-new-beta-discover-title" = "Catálogos más grandes";
 
-"whats-new-beta-discover-detail" = "Categorías ampliadas, más sugerencias y avisos de actualización más claros.";
+"whats-new-beta-discover-detail" = "Admite catálogos grandes, como AppTesters, con límites y sin duplicados.";
 
-"whats-new-beta-appearance-title" = "Mejor apariencia y búsqueda con IA";
+"whats-new-beta-appearance-title" = "Paneles de actualización con tema";
 
-"whats-new-beta-appearance-detail" = "Temas a pantalla completa y selección más sencilla de agente de IA.";
+"whats-new-beta-appearance-detail" = "Las tarjetas de paquete, firma y descarga siguen tu tema.";
+
+
+// Apple TV update tracking
+"tracking-platform" = "Plataforma";
+"tracking-platform-auto" = "Automático";
+"tracking-tvos-download" = "Descargar IPA de tvOS";
+"tracking-tvos-note" = "Sigue la versión instalada en Apple TV. Descarga e instala la IPA de tvOS por separado con FlareStore, no en este iPhone.";

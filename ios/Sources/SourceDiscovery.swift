@@ -15,6 +15,7 @@ struct DiscoveryCandidate: Identifiable {
     var iconData: Data? = nil
     var packageVersion: String? = nil
     var packageAssetURL: URL? = nil
+    var platform: AppPlatform? = nil
     var id: URL { url }
 }
 
@@ -30,13 +31,20 @@ private func sourcePickerURL(_ url: URL) -> String {
 }
 
 extension DiscoveryCandidate {
+    var appPlatform: AppPlatform {
+        if let platform { return platform }
+        if repo?.lowercased() == "hubzzzgr/sidestore-tvos" { return .iOS }
+        return entry?.appPlatform ?? release?.verifiedPackage?.platform ??
+            AppPlatform.hint(name) ?? AppPlatform.hint(repo) ?? AppPlatform.hint(url.path) ?? .iOS
+    }
+
     var sourcePickerKey: [String] {
         [repo.flatMap { repository($0) } ?? sourcePickerURL(url), String(describing: kind),
-         sourceVariant(entry?.bundleId ?? bundleID ?? "", entry?.name ?? name), direct ? "direct" : "indirect"]
+         sourceVariant(entry?.bundleId ?? bundleID ?? "", entry?.name ?? name, platform: appPlatform), direct ? "direct" : "indirect"]
     }
 
     func isCurrentSource(for app: TrackedApp) -> Bool {
-        guard app.canCheck, app.kind == kind else { return false }
+        guard app.canCheck, app.kind == kind, app.appPlatform == appPlatform else { return false }
         if kind == .github {
             guard let candidateRepo = repo.flatMap({ repository($0) }) else { return false }
             return candidateRepo == repository(app.repo)
@@ -72,7 +80,7 @@ func sourcePickerRows(_ candidates: [DiscoveryCandidate]) -> [DiscoveryCandidate
 func verifiedAutomaticSource(_ app: TrackedApp, candidates: [DiscoveryCandidate]) -> DiscoveryCandidate? {
     guard let id = app.bundleId?.lowercased() else { return nil }
     let matches = candidates.filter {
-        $0.reliable && $0.release != nil && $0.bundleID?.lowercased() == id && !isAppStoreURL($0.url)
+        $0.reliable && $0.release != nil && $0.bundleID?.lowercased() == id && $0.appPlatform == app.appPlatform && !isAppStoreURL($0.url)
     }
     return matches.count == 1 ? matches.first : nil
 }
@@ -95,7 +103,7 @@ func matchingCatalogReleases(_ entries: [TrackedApp], for app: TrackedApp) -> [T
     var identity = app
     identity.name = app.sourceEntryName ?? app.name
     return entries.filter { entry in
-        entry.latest != nil && matchesDiscoveryIdentity(identity, bundle: entry.bundleId,
+        entry.latest != nil && entry.appPlatform == app.appPlatform && matchesDiscoveryIdentity(identity, bundle: entry.bundleId,
                                                          name: entry.name, developer: entry.developerName)
     }
 }
@@ -280,7 +288,7 @@ final class SourceDiscovery {
     }
 
     private func catalogCandidate(_ entry: TrackedApp, for app: TrackedApp) -> DiscoveryCandidate? {
-        let officialStremio = (app.bundleId == nil || app.bundleId?.lowercased() == "com.stremio.pal") &&
+        let officialStremio = !app.isTVOS && (app.bundleId == nil || app.bundleId?.lowercased() == "com.stremio.pal") &&
             discoveryIdentity(app.displayName) == "stremio" && entry.bundleId == "com.stremio.pal" &&
             discoveryIdentity(entry.name) == "stremio" && entry.sourceURL?.absoluteString == Self.stremio
         guard officialStremio || !matchingCatalogReleases([entry], for: app).isEmpty else { return nil }
@@ -481,18 +489,19 @@ final class SourceDiscovery {
             guard !Task.isCancelled else { return [] }
             if expanded && candidate.fullName.lowercased() == app.repo.lowercased() { continue }
             guard let repo = repository(candidate.fullName) else { continue }
-            let key = repo + ":" + app.selectedChannel.rawValue
+            let key = repo + ":" + app.selectedChannel.rawValue + ":" + app.appPlatform.rawValue
             let cached = releaseCache[key]
-            let release = await releases.check(repo, cached: cached?.release, feed: cached?.feed, channel: app.selectedChannel)
+            let release = await releases.check(repo, cached: cached?.release, feed: cached?.feed, channel: app.selectedChannel, platform: app.appPlatform)
             releaseCache[key] = release
             let supported = supports(candidate, for: app, known: known)
             var matched: WebsiteRelease?
             var matchedAssetURL: URL?
             if let found = release.release ?? release.feed, expanded || !supported || manualRepo != nil || repo == developerRepo {
-                for asset in found.assets.filter({ isAppIPA($0.name) }).prefix(6) {
+                for asset in found.assets.filter({ app.isTVOS ? isProductionIPA($0.name) : isAppIPA($0.name) }).prefix(6) {
                     guard !Task.isCancelled else { return [] }
                     if let metadata = try? await websites.packagePresentation(asset),
                        metadata.version != nil, let bundle = metadata.bundleID,
+                       (app.isTVOS ? metadata.platform == .tvOS : metadata.platform != .tvOS),
                        (app.bundleId == nil || app.bundleId?.lowercased() == bundle.lowercased()),
                        discoveryIdentity(metadata.name) == name {
                         matched = metadata
@@ -510,10 +519,10 @@ final class SourceDiscovery {
                     bundleID: matched?.bundleID ?? (known?.repo == repo ? app.bundleId : nil), iconData: matched?.iconData,
                     packageVersion: matched?.version.map { version in
                         matched?.build.map { version + " (" + $0 + ")" } ?? version
-                    }, packageAssetURL: matchedAssetURL))
+                    }, packageAssetURL: matchedAssetURL, platform: app.appPlatform))
             }
         }
-        if manual.isEmpty, results.isEmpty, let bundleID = app.bundleId,
+        if !app.isTVOS, manual.isEmpty, results.isEmpty, let bundleID = app.bundleId,
            let (url, site) = try? await websites.findAppStorePage(bundleID: bundleID), let version = site.version,
            matchesDiscoveryIdentity(app, bundle: site.bundleID, name: site.name) {
             results.append(DiscoveryCandidate(kind: .website, url: url, name: site.name ?? app.displayName,
@@ -541,10 +550,10 @@ func deduplicateAppSearch(_ candidates: [DiscoveryCandidate]) -> [DiscoveryCandi
     }
     var results: [DiscoveryCandidate] = []
     for candidate in candidates {
-        let variant = candidate.bundleID.map { sourceVariant($0, candidate.name) }
+        let variant = candidate.bundleID.map { sourceVariant($0, candidate.name, platform: candidate.appPlatform) }
         let asset = packageURL(candidate)
         if let index = results.firstIndex(where: { existing in
-            let otherVariant = existing.bundleID.map { sourceVariant($0, existing.name) }
+            let otherVariant = existing.bundleID.map { sourceVariant($0, existing.name, platform: existing.appPlatform) }
             return (existing.url == candidate.url && variant == otherVariant &&
                 discoveryIdentity(existing.name) == discoveryIdentity(candidate.name)) ||
                 (variant != nil && variant == otherVariant &&

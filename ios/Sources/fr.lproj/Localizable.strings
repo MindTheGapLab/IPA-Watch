@@ -439,18 +439,25 @@
 
 "notification-update-available-format" = "Mise à jour disponible : %@";
 
-"whats-new-beta-signing-title" = "Signature et installation simplifiées (bêta)";
+"whats-new-beta-signing-title" = "Compatibilité des archives";
 
-"whats-new-beta-signing-detail" = "Interface plus claire, jumelage facultatif et fichiers IPA jusqu’à 3 Go décompressés. Certaines extensions restent non prises en charge.";
+"whats-new-beta-signing-detail" = "Prise en charge des métadonnées de signature reconnues sans supprimer les contrôles de sécurité.";
 
-"whats-new-beta-scan-title" = "Vérifications plus rapides et analyse améliorée";
+"whats-new-beta-scan-title" = "Suivi des mises à jour Apple TV";
 
-"whats-new-beta-scan-detail" = "Reprenez les vérifications et recherchez ou filtrez les apps non suivies.";
+"whats-new-beta-scan-detail" = "Suivez séparément les versions tvOS et utilisez un installateur compatible.";
 
-"whats-new-beta-discover-title" = "Plus de façons de découvrir des apps";
+"whats-new-beta-discover-title" = "Catalogues plus volumineux";
 
-"whats-new-beta-discover-detail" = "Catégories enrichies, davantage de suggestions et notifications de mise à jour plus claires.";
+"whats-new-beta-discover-detail" = "Prise en charge de grands catalogues, dont AppTesters, avec limites et dédoublonnage.";
 
-"whats-new-beta-appearance-title" = "Apparence et recherche IA améliorées";
+"whats-new-beta-appearance-title" = "Fiches de mise à jour thématiques";
 
-"whats-new-beta-appearance-detail" = "Thèmes plein écran et sélection simplifiée de l’agent IA.";
+"whats-new-beta-appearance-detail" = "Les fiches de paquet, signature et téléchargement suivent votre thème.";
+
+
+// Apple TV update tracking
+"tracking-platform" = "Plateforme";
+"tracking-platform-auto" = "Automatique";
+"tracking-tvos-download" = "Télécharger l’IPA tvOS";
+"tracking-tvos-note" = "Suivez la version installée sur Apple TV. Téléchargez et installez l’IPA tvOS séparément avec FlareStore, pas sur cet iPhone.";

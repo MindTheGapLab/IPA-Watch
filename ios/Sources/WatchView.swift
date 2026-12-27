@@ -360,6 +360,7 @@ struct WatchView: View {
     @State private var repo = ""
     @State private var installed = ""
     @State private var channel: ReleaseChannel = .stable
+    @State private var trackedPlatform: AppPlatform? = nil
     @State private var tokenInput = ""
     @State private var bulk = ""
     @State private var source = ""
@@ -1450,7 +1451,7 @@ struct WatchView: View {
                                 Text("review-discovery").font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            if store.apps.contains(where: { $0.inMyApps && $0.repo == candidate.repo }) {
+                            if store.apps.contains(where: { $0.inMyApps && $0.repo == candidate.repo && $0.appPlatform == candidate.appPlatform }) {
                                 Text("suggested-tracked").font(.caption)
                             } else {
                                 Button("track-app") {
@@ -1601,7 +1602,7 @@ struct WatchView: View {
                 Spacer(minLength: 0)
             }
             if let bundle = candidate.bundleID {
-                let variant = sourceVariant(bundle, candidate.name)
+                let variant = sourceVariant(bundle, candidate.name, platform: candidate.appPlatform)
                 if store.apps.contains(where: { $0.inMyApps &&
                     ($0.catalogVariant == variant || $0.id == candidate.entry?.id) }) {
                     Text("suggested-tracked").font(.caption)
@@ -1876,7 +1877,7 @@ struct WatchView: View {
         let iconData = suggestedBundledIcons[name].flatMap { UIImage(named: $0)?.pngData() }
         let existing = store.apps.first { app in
             (repo != nil && app.repo.caseInsensitiveCompare(repo ?? "") == .orderedSame) ||
-            (url != nil && app.sourceURL == url && app.catalogVariant == sourceVariant(bundle, name))
+            (url != nil && app.sourceURL == url && app.catalogVariant == sourceVariant(bundle, name, platform: AppPlatform.hint(name) ?? AppPlatform.hint(url?.path) ?? .iOS))
         }
         let tracked = repo != nil ? existing?.inMyApps == true :
             (url.map { store.hasTrackedCatalogSuggestion(name: name, bundleID: bundle, source: $0) } ?? false)
@@ -1907,7 +1908,7 @@ struct WatchView: View {
         var route = ShowcaseRoute(app: preview)
         let alreadyTracked = store.apps.contains { app in
             app.inMyApps && (app.id == candidate.entry?.id ||
-                            (candidate.repo != nil && app.repo == candidate.repo) ||
+                            (candidate.repo != nil && app.repo == candidate.repo && app.appPlatform == candidate.appPlatform) ||
                             (preview.catalogVariant != nil && app.catalogVariant == preview.catalogVariant))
         }
         if !alreadyTracked {
@@ -3005,6 +3006,11 @@ struct WatchView: View {
                 Toggle("website-direct", isOn: $directIPA)
                 Button("website-add", action: addWebsite)
             } else {
+                Picker("tracking-platform", selection: $trackedPlatform) {
+                    Text("tracking-platform-auto").tag(Optional<AppPlatform>.none)
+                    Text(verbatim: AppPlatform.iOS.label).tag(Optional<AppPlatform>.some(.iOS))
+                    Text(verbatim: AppPlatform.tvOS.label).tag(Optional<AppPlatform>.some(.tvOS))
+                }
                 Picker("channel", selection: $channel) { channelOptions }
                 Button("add", action: addApp)
             }
@@ -3931,6 +3937,7 @@ struct WatchView: View {
             AppIcon(app: app)
             VStack(alignment: .leading) {
                 showcaseName(app.displayName, id: app.id) { catalogShowcase(app) }
+                if app.isTVOS { Text(verbatim: AppPlatform.tvOS.label).font(.caption2).foregroundStyle(.secondary) }
                 if let imported = app.importedVersion {
                     Text("IPA version: \(imported)").font(.caption).foregroundStyle(.secondary)
                 } else if let release = app.release {
@@ -4104,6 +4111,7 @@ struct WatchView: View {
                 AppIcon(app: app)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(app.displayName).foregroundStyle(.primary)
+                    if app.isTVOS { Text(verbatim: AppPlatform.tvOS.label).font(.caption2).foregroundStyle(.secondary) }
                     if !others.isEmpty {
                         Text(verbatim: folderAlsoInText(others))
                             .font(.caption2)
@@ -4359,6 +4367,7 @@ struct WatchView: View {
                 }
                 Text(verbatim: source.asset.name).font(.caption).foregroundStyle(.secondary)
             }
+            .listRowBackground(appsRowBackdrop)
             Section("local-sign-workspace") {
                 NavigationLink {
                     LocalSigningPage(source: source, pageBackdrop: appsPageBackdrop, rowBackdrop: appsRowBackdrop,
@@ -4388,11 +4397,14 @@ struct WatchView: View {
                     .accessibilityIdentifier("ipa-watch-update-download")
                 }
             }
+            // Apply the same row backdrop to all download states, including the live progress row.
+            .listRowBackground(appsRowBackdrop)
         }
         .navigationTitle(LocalizedStringKey(app.isInstalled ? "update" : "install-card"))
         .navigationBarTitleDisplayMode(.inline)
-        .scrollContentBackground(.hidden)
+        .scrollContentBackground((usesCustomTheme || isSystemDark) ? .hidden : .visible)
         .background { themeBackground }
+        .tint(themeAccent)
     }
     #endif
 
@@ -4406,6 +4418,14 @@ struct WatchView: View {
         } else if !app.canCheck {
             cardActionChrome {
                 Button("find-source") { openDiscovery(app.id) }.buttonStyle(.borderless)
+            }
+        } else if app.isTVOS {
+            // Only offer a verified TV package to download in Safari, outside
+            // the iPhone's signing path. Install from FlareStore on Apple TV.
+            if store.errors[app.id] == nil, let release = app.release,
+               (!app.isInstalled || app.hasUpdate), let package = release.verifiedPackage,
+               package.platform == .tvOS, publicURL(package.assetURL.absoluteString) != nil {
+                Link("tracking-tvos-download", destination: package.assetURL).buttonStyle(.borderless)
             }
         } else if store.errors[app.id] == nil, let release = app.release,
                   !app.isInstalled || app.hasUpdate {
@@ -4485,6 +4505,10 @@ struct WatchView: View {
                     }
                     .buttonStyle(.borderless)
                     .accessibilityIdentifier("ipa-watch-showcase-tracked-" + app.id)
+                    if app.isTVOS {
+                        Label("Apple TV (tvOS)", systemImage: "appletv")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    }
                     if let release = app.release, !app.isInstalled,
                        let label = release.verifiedPackage?.label ?? (app.kind == .github ? nil : release.versionLabel) {
                         Text(label).font(.caption.monospacedDigit())
@@ -5173,7 +5197,7 @@ struct WatchView: View {
                  destination: release.url).buttonStyle(.borderless)
         }
         if app.kind == .github && !(app.feed?.tag == app.latest?.tag ? app.latest?.assets ?? [] : release.assets)
-            .contains(where: { isAppIPA($0.name) && publicURL($0.url.absoluteString) != nil }) {
+            .contains(where: { (app.isTVOS ? isProductionIPA($0.name) : isAppIPA($0.name)) && publicURL($0.url.absoluteString) != nil }) {
             Text("no-release-assets").font(.caption).foregroundStyle(.secondary)
         }
         if let checked = release.checked {
@@ -5188,8 +5212,19 @@ struct WatchView: View {
         let assets = app.feed?.tag == app.latest?.tag ? app.latest?.assets ?? [] : release.assets
         let canInstall = store.errors[app.id] != "catalog-app-not-found"
             && (release.verifiedPackage != nil || (app.kind == .website && store.errors[app.id] == nil))
-        ForEach(assets.filter { isAppIPA($0.name) && publicURL($0.url.absoluteString) != nil }) { asset in
-            if canInstall {
+        if app.isTVOS {
+            Text("tracking-tvos-note").font(.caption).foregroundStyle(.secondary)
+        }
+        ForEach(assets.filter { (app.isTVOS ? isProductionIPA($0.name) : isAppIPA($0.name)) && publicURL($0.url.absoluteString) != nil }) { asset in
+            if app.isTVOS {
+                if canInstall, store.errors[app.id] == nil,
+                   release.verifiedPackage?.platform == .tvOS, release.verifiedPackage?.assetURL == asset.url {
+                    Link(destination: asset.url) { Label("tracking-tvos-download", systemImage: "arrow.down.circle") }
+                        .buttonStyle(.borderless)
+                } else {
+                    Label(asset.name, systemImage: "questionmark.circle").font(.caption).foregroundStyle(.secondary)
+                }
+            } else if canInstall {
                 downloadButton(asset, appID: app.id, version: release.tag)
             } else {
                 Label(asset.name, systemImage: "questionmark.circle")
@@ -5240,12 +5275,13 @@ struct WatchView: View {
             }
             return
         }
-        guard let id = store.add(repo, installed: installed, channel: channel) else { return }
+        guard let id = store.add(repo, installed: installed, channel: channel, platform: trackedPlatform) else { return }
         field = nil
         repo = ""
         appList = .installed
         installed = ""
         channel = .stable
+        trackedPlatform = nil
         originFilter = nil
         page = .apps
         Task { await store.check(id) }
@@ -5438,7 +5474,8 @@ struct WatchView: View {
     }
 
     private func startDownload(_ asset: Release.Asset, appID: String, using installer: SigningInstaller) {
-        guard !isDownloadingIPA(asset.url) else { return }
+        guard !isDownloadingIPA(asset.url),
+              store.apps.first(where: { $0.id == appID })?.isTVOS != true else { return }
         downloadTasks[asset.url] = Task {
             defer { downloadTasks[asset.url] = nil }
             if (installer == .sideStore || installer == .altStore), isAppIPA(asset.name) {

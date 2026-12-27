@@ -67,6 +67,86 @@ struct LocalSigningOperation: Sendable {
         return clean
     }
 
+    static func safeOuterSignaturePath(_ name: String, type: Entry.EntryType) -> String? {
+        if type == .directory {
+            return name == "Signatures" || name == "Signatures/" ? "Signatures" : nil
+        }
+        guard type == .file, !name.hasSuffix("/") else { return nil }
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        let suffix = ".xcframework-ios.signature"
+        guard parts.count == 2, parts[0] == "Signatures", parts[1].hasSuffix(suffix) else { return nil }
+        let stem = parts[1].dropLast(suffix.count)
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")
+        guard !stem.isEmpty, stem.utf8.count <= 200, stem.first != ".",
+              stem.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return name
+    }
+
+    // Archive-wide validation remains ahead of archive extraction. Signature metadata
+    // participates in the same count, normalization, symlink and expansion limits as payload.
+    // Only the Payload entries returned here ever reach the extraction/signing stages.
+    static func preflightArchiveEntries(_ archive: Archive) throws -> (payload: [(entry: Entry, path: String)], expanded: UInt64) {
+        var payload: [(entry: Entry, path: String)] = []
+        var ignoredSignatureFiles: [Entry] = []
+        var seen = Set<String>()
+        var expanded: UInt64 = 0
+        var metadataBytes: UInt64 = 0
+        let maximumSignatureBytes: UInt64 = 2 * 1024 * 1024
+        let maximumMetadataBytes: UInt64 = 16 * 1024 * 1024
+        for entry in archive {
+            let payloadPath = Self.safeEntryPath(entry.path)
+            let metadataPath = Self.safeOuterSignaturePath(entry.path, type: entry.type)
+            guard let clean = payloadPath ?? metadataPath, entry.type != .symlink,
+                  seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted,
+                  seen.count <= 30_000 else { throw LocalSigningFailure.archive }
+            let size = UInt64(entry.uncompressedSize)
+            guard Self.archiveExpansionFits(existing: expanded, entry: size)
+            else { throw LocalSigningFailure.expandedLimit }
+            expanded += size
+            if metadataPath != nil {
+                // Reject fake directories, oversized metadata and excessive signature lists.
+                // Stream files into a discard consumer below, instead of extracting them to disk.
+                if entry.type == .directory {
+                    guard size == 0, entry.compressedSize == 0, entry.checksum == 0
+                    else { throw LocalSigningFailure.archive }
+                } else {
+                    guard size > 0, size <= maximumSignatureBytes,
+                          metadataBytes <= maximumMetadataBytes - size,
+                          ignoredSignatureFiles.count < 64 else { throw LocalSigningFailure.archive }
+                    metadataBytes += size
+                    ignoredSignatureFiles.append(entry)
+                }
+                continue
+            }
+            payload.append((entry: entry, path: clean))
+        }
+
+        // Even discarded metadata must decompress correctly, match its declared byte
+        // count and pass CRC. Never parse it as code, identity, entitlements or a profile.
+        for entry in ignoredSignatureFiles {
+            let expected = UInt64(entry.uncompressedSize)
+            var read: UInt64 = 0
+            let checksum: UInt32
+            do {
+                checksum = try archive.extract(entry) { chunk in
+                    guard UInt64(chunk.count) <= expected - read else { throw LocalSigningFailure.archive }
+                    read += UInt64(chunk.count)
+                }
+            } catch { throw LocalSigningFailure.archive }
+            guard read == expected, checksum == entry.checksum else { throw LocalSigningFailure.archive }
+        }
+        return (payload: payload, expanded: expanded)
+    }
+
+    // Explicit Apple TV packages are supported for tracking only, not iPhone signing.
+    static func targetsAppleTV(_ plist: [String: Any]) -> Bool {
+        let names = (plist["CFBundleSupportedPlatforms"] as? [String] ?? [])
+                    + [plist["DTPlatformName"] as? String ?? ""]
+        return names.contains {
+            ["appletvos", "appletvsimulator", "tvos", "tvossimulator"].contains($0.lowercased())
+        }
+    }
+
     static func unsupportedComponent(in entry: String) -> LocalSigningFailure? {
         for part in entry.split(separator: "/").dropFirst(2) {
             let name = part.lowercased()
@@ -102,21 +182,13 @@ struct LocalSigningOperation: Sendable {
         do { try fm.createDirectory(at: inputRoot, withIntermediateDirectories: true, attributes: protection) }
         catch { throw LocalSigningFailure.workspace }
         guard let archive = try? Archive(url: ipa, accessMode: .read) else { throw LocalSigningFailure.archive }
+        let preflight = try Self.preflightArchiveEntries(archive)
         var files: [(Entry, URL)] = []
-        var seen = Set<String>()
-        var expanded: UInt64 = 0
         var appRoots = Set<String>()
 #if IPA_WATCH_WIDGET_SIGNING
         var widgetPaths = Set<String>()
 #endif
-        for entry in archive {
-            guard let clean = Self.safeEntryPath(entry.path), entry.type != .symlink,
-                  seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted,
-                  seen.count <= 30_000
-            else { throw LocalSigningFailure.archive }
-            guard Self.archiveExpansionFits(existing: expanded, entry: UInt64(entry.uncompressedSize))
-            else { throw LocalSigningFailure.expandedLimit }
-            expanded += UInt64(entry.uncompressedSize)
+        for (entry, clean) in preflight.payload {
             let path = clean.split(separator: "/")
             if path.count > 1 {
                 guard path[1].lowercased().hasSuffix(".app") else { throw LocalSigningFailure.archive }
@@ -145,7 +217,7 @@ struct LocalSigningOperation: Sendable {
         guard appRoots.count == 1, let root = appRoots.first else { throw LocalSigningFailure.archive }
         guard let space = try? fm.attributesOfFileSystem(forPath: inputRoot.path),
               let free = space[.systemFreeSize] as? NSNumber,
-              Self.hasWorkspaceCapacity(expanded: expanded, free: free.uint64Value)
+              Self.hasWorkspaceCapacity(expanded: preflight.expanded, free: free.uint64Value)
         else { throw LocalSigningFailure.insufficientSpace }
         for (entry, destination) in files.sorted(by: { $0.1.path < $1.1.path }) {
             if entry.type == .directory {
@@ -163,6 +235,7 @@ struct LocalSigningOperation: Sendable {
         guard bounded(info, 2 * 1024 * 1024),
               let infoData = try? Data(contentsOf: info),
               let plist = (try? PropertyListSerialization.propertyList(from: infoData, options: [], format: nil)) as? [String: Any],
+              !Self.targetsAppleTV(plist),
               let bundle = plist["CFBundleIdentifier"] as? String, !bundle.isEmpty,
               expectedBundleID.map({ $0.caseInsensitiveCompare(bundle) == .orderedSame }) ?? true,
               let executable = plist["CFBundleExecutable"] as? String, executable != ".", executable != "..",
@@ -238,7 +311,7 @@ struct LocalSigningSource {
     let asset: Release.Asset
 
     init?(app: TrackedApp) {
-        guard !app.isAppStoreSource, app.officialStoreInstallation != true, app.sourceMissing != true,
+        guard !app.isTVOS, !app.isAppStoreSource, app.officialStoreInstallation != true, app.sourceMissing != true,
               let release = app.release,
               let bundleID = app.bundleId ?? release.verifiedPackage?.bundleID,
               !bundleID.isEmpty else { return nil }

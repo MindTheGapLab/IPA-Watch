@@ -55,6 +55,23 @@ struct TrackedApp: Identifiable, Codable {
     var websiteAsset: Release.Asset? = nil
     var websiteChecked: Date? = nil
     var showcase: AppShowcase? = nil
+    // Optional for Codable compatibility with every existing saved record.
+    var platform: AppPlatform? = nil
+
+    var appPlatform: AppPlatform {
+        if let platform { return platform }
+        // This particular TV companion application installs on the iPhone.
+        if repo.lowercased() == "hubzzzgr/sidestore-tvos" { return .iOS }
+        if latest?.verifiedPackage?.platform == .tvOS { return .tvOS }
+        if let hint = AppPlatform.hint(sourceEntryName ?? name) { return hint }
+        if let hint = AppPlatform.hint(sourceURL?.path) ?? AppPlatform.hint(repo) { return hint }
+        let hints = Set((latest?.assets ?? []).compactMap {
+            AppPlatform.hint($0.name) ?? AppPlatform.hint($0.url.path)
+        })
+        return hints == [.tvOS] ? .tvOS : .iOS
+    }
+
+    var isTVOS: Bool { appPlatform == .tvOS }
 
     var selectedChannel: ReleaseChannel { channel ?? .stable }
     var kind: AppProvider { provider ?? .github }
@@ -82,7 +99,7 @@ struct TrackedApp: Identifiable, Codable {
                           developerName: developerName, developerURL: developerURL,
                           iconURL: iconURL, iconData: iconData, sourceURL: sourceURL,
                           versionLayout: versionLayout, catalogID: catalogID,
-                          catalogLabel: catalogLabel, sourceEntryName: sourceEntryName, showcase: showcase)
+                          catalogLabel: catalogLabel, sourceEntryName: sourceEntryName, showcase: showcase, platform: appPlatform)
     }
 
     var inMyApps: Bool {
@@ -97,16 +114,16 @@ struct TrackedApp: Identifiable, Codable {
     var catalogTitle: String {
         catalogLabel ?? sourceURL?.host ?? WatchLanguage.text("local-catalog")
     }
-    var catalogVariant: String? { bundleId.map { sourceVariant($0, name ?? "") } }
+    var catalogVariant: String? { bundleId.map { sourceVariant($0, name ?? "", platform: appPlatform) } }
 
     var trackedRecordID: String? {
         let bundle = bundleId?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let bundle, !bundle.isEmpty { return "bundle:" + bundle.lowercased() }
+        if let bundle, !bundle.isEmpty { return "bundle:" + bundle.lowercased() + (isTVOS ? "|tvos" : "") }
         switch kind {
         case .github:
-            return repo.isEmpty ? nil : "github:" + repo.lowercased()
+            return repo.isEmpty ? nil : "github:" + repo.lowercased() + (isTVOS ? "|tvos" : "")
         case .source:
-            if let sourceURL { return "source-url:" + sourceURL.absoluteString.lowercased() }
+            if let sourceURL { return "source-url:" + sourceURL.absoluteString.lowercased() + (isTVOS ? "|tvos" : "") }
             return catalogVariant.map { "source-variant:" + $0 }
         case .ipa:
             return catalogVariant.map { "ipa-variant:" + $0 }
@@ -124,6 +141,7 @@ struct TrackedApp: Identifiable, Codable {
     }
 
     func sameTrackedRecord(as other: TrackedApp) -> Bool {
+        guard appPlatform == other.appPlatform else { return false }
         if !id.isEmpty && id == other.id { return true }
         if let left = trackedRecordID, let right = other.trackedRecordID { return left == right }
         guard let left = catalogVariant, let right = other.catalogVariant else { return false }
@@ -131,6 +149,7 @@ struct TrackedApp: Identifiable, Codable {
     }
 
     func isDistinctVariant(from other: TrackedApp) -> Bool {
+        if appPlatform != other.appPlatform { return true }
         guard let left = catalogVariant, let right = other.catalogVariant else { return false }
         return left != right
     }
@@ -184,6 +203,12 @@ struct TrackedApp: Identifiable, Codable {
     var isInstalled: Bool { installationConfirmed == true || !installed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || installedTweak?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
     func comparison(with release: Release) -> VersionStatus {
         if isLCSign || packageVariantReview(release) != nil { return .unknown }
+        if let verified = release.verifiedPackage, !AppPlatform.matches(verified, expected: appPlatform) { return .unknown }
+        if isTVOS {
+            guard let verified = release.verifiedPackage, verified.platform == .tvOS else { return .unknown }
+            // Prefer actual package marketing version/build over a tagged release name.
+            return compareVersionParts(VersionParts(installed), VersionParts(verified.version), installedBuild, verified.build)
+        }
         if isAppStoreSource {
             return comparesOfficialVersion ? compareVersionParts(VersionParts(installed), VersionParts(release.tag), nil, nil) : .unknown
         }
@@ -221,6 +246,15 @@ struct TrackedApp: Identifiable, Codable {
     }
 
     func selectedPackage(_ release: Release) -> Release.Asset? {
+        if isTVOS {
+            // Catalog and GitHub checks already select the TV platform. Persist
+            // a selected name when it exists, but a single renamed TV asset can
+            // be verified anew against bundle/platform/version on every check.
+            if let name = preferredIPAName, let match = release.assets.first(where: { $0.name == name }) {
+                return match
+            }
+            return release.assets.count == 1 ? release.assets.first : nil
+        }
         if isCombinedLiveContainer {
             return release.assets.first { $0.name.lowercased() == "livecontainer+sidestore.ipa" }
         }
@@ -313,6 +347,7 @@ struct TrackedApp: Identifiable, Codable {
     }
     var hasUpdate: Bool {
         guard let release else { return false }
+        if isTVOS, release.verifiedPackage?.platform != .tvOS { return false }
         if (kind == .github || (kind == .source && !release.assets.isEmpty)) &&
             release.verifiedPackage == nil && release.rolling == nil { return false }
         if let bundleId, let verified = release.verifiedPackage,
@@ -378,6 +413,7 @@ struct VerifiedPackage: Codable {
     let version: String
     let build: String
     let assetURL: URL
+    var platform: AppPlatform? = nil
     var label: String { VersionParts(version)?.version ?? version }
 }
 
