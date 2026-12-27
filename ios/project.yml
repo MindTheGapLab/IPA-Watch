@@ -47,19 +47,7 @@ targets:
     sources:
       - path: Tests
         excludes: [OriginalThemeFixtures, CompatibilityFixtures]
-      - path: Tests/CompatibilityFixtures/KeyReach-1.0.6-unsigned.ipa
         buildPhase: resources
-        optional: true
-      - path: Tests/CompatibilityFixtures/AltLoad.ipa
-        buildPhase: resources
-        optional: true
-      - path: Tests/OriginalThemeFixtures/Fogata.tendies
-        buildPhase: resources
-      - path: Tests/OriginalThemeFixtures/Ronin.tendies
-        buildPhase: resources
-      - path: Tests/OriginalThemeFixtures/I_C_U.tendies
-        buildPhase: resources
-      - path: ../tests/fixtures/release-channels.json
         buildPhase: resources
       - path: ../tests/fixtures/sample.ipa
         buildPhase: resources
