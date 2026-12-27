@@ -4422,12 +4422,15 @@ struct WatchView: View {
                 Button("find-source") { openDiscovery(app.id) }.buttonStyle(.borderless)
             }
         } else if app.isTVOS {
-            // Only offer a verified TV package to download in Safari, outside
-            // the iPhone's signing path. Install from FlareStore on Apple TV.
+            // Download a verified TV package through the in-app background
+            // transfer. Share to the TV installer; never sign/install on iPhone.
             if store.errors[app.id] == nil, let release = app.release,
                (!app.isInstalled || app.hasUpdate), let package = release.verifiedPackage,
                package.platform == .tvOS, publicURL(package.assetURL.absoluteString) != nil {
-                Link("tracking-tvos-download", destination: package.assetURL).buttonStyle(.borderless)
+                let assets = app.feed?.tag == app.latest?.tag ? app.latest?.assets ?? [] : release.assets
+                if let asset = (assets + release.assets).first(where: { $0.url == package.assetURL && isProductionIPA($0.name) }) {
+                    tvOSDownloadAction(asset, app: app, package: package)
+                }
             }
         } else if store.errors[app.id] == nil, let release = app.release,
                   !app.isInstalled || app.hasUpdate {
@@ -4531,8 +4534,12 @@ struct WatchView: View {
                 .font(.caption.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .trailing)
-            ForEach(app.release?.assets ?? app.websiteAsset.map { [$0] } ?? []) { asset in
-                ipaTransferStatus(asset, appID: app.id)
+            // TV rows already display their transfer state and cancel/retry
+            // beside their own download action.
+            if !app.isTVOS {
+                ForEach(app.release?.assets ?? app.websiteAsset.map { [$0] } ?? []) { asset in
+                    ipaTransferStatus(asset, appID: app.id)
+                }
             }
             if let version = app.markableVersion {
                 markInstalledButton(appID: app.id, version: version)
@@ -5217,9 +5224,8 @@ struct WatchView: View {
         ForEach(assets.filter { (app.isTVOS ? isProductionIPA($0.name) : isAppIPA($0.name)) && publicURL($0.url.absoluteString) != nil }) { asset in
             if app.isTVOS {
                 if canInstall, store.errors[app.id] == nil,
-                   release.verifiedPackage?.platform == .tvOS, release.verifiedPackage?.assetURL == asset.url {
-                    Link(destination: asset.url) { Label("tracking-tvos-download", systemImage: "arrow.down.circle") }
-                        .buttonStyle(.borderless)
+                   let package = release.verifiedPackage, package.platform == .tvOS, package.assetURL == asset.url {
+                    tvOSDownloadAction(asset, app: app, package: package)
                 } else {
                     Label(asset.name, systemImage: "questionmark.circle").font(.caption).foregroundStyle(.secondary)
                 }
@@ -5470,6 +5476,60 @@ struct WatchView: View {
 
     private func isDownloadingIPA(_ url: URL) -> Bool {
         downloadTasks[url] != nil || ipaDownloads.transfers[url]?.status.isDownloading == true
+    }
+
+    private func tvOSDownloadStartButton(_ asset: Release.Asset, appID: String) -> some View {
+        Button {
+            startTVOSDownload(asset, appID: appID)
+        } label: {
+            Label("tracking-tvos-download", systemImage: "arrow.down.circle")
+        }
+        .buttonStyle(.borderless)
+        .disabled(isDownloadingIPA(asset.url))
+        .accessibilityIdentifier("ipa-watch-tvos-download")
+    }
+
+    @ViewBuilder
+    private func tvOSDownloadAction(_ asset: Release.Asset, app: TrackedApp, package: VerifiedPackage) -> some View {
+        if app.isTVOS, let expected = TVDownloadExpectation(package: package, asset: asset) {
+            if let transfer = ipaDownloads.transfers[asset.url], transfer.request.expectedTVOS == expected {
+                switch transfer.status {
+                case .ready(let file):
+                    if FileManager.default.fileExists(atPath: file.path) {
+                        readyIPAButton(file)
+                    } else {
+                        tvOSDownloadStartButton(asset, appID: app.id)
+                    }
+                case .downloading(let received, let total):
+                    transferProgress(asset, received: received, total: total)
+                case .failed(let error):
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(error is ImportError ? WatchLanguage.text("download-invalid-file") : error.localizedDescription)
+                            .font(.caption).foregroundStyle(.secondary)
+                        tvOSDownloadStartButton(asset, appID: app.id)
+                    }
+                }
+            } else if isDownloadingIPA(asset.url) {
+                // Cancel a previous in-flight download before retrying with
+                // a changed verification identity.
+                transferProgress(asset, received: 0, total: 0)
+            } else {
+                tvOSDownloadStartButton(asset, appID: app.id)
+            }
+        }
+    }
+
+    private func startTVOSDownload(_ asset: Release.Asset, appID: String) {
+        guard !isDownloadingIPA(asset.url),
+              let app = store.apps.first(where: { $0.id == appID }), app.isTVOS,
+              store.errors[app.id] == nil,
+              let package = app.release?.verifiedPackage,
+              let expected = TVDownloadExpectation(package: package, asset: asset),
+              (app.bundleId ?? package.bundleID).caseInsensitiveCompare(package.bundleID) == .orderedSame else { return }
+        field = nil
+        downloadsStartedHere.insert(asset.url)
+        ipaDownloads.start(asset, installer: .share, expectedBundleID: package.bundleID,
+                           expectedTVOS: expected)
     }
 
     private func startDownload(_ asset: Release.Asset, appID: String, using installer: SigningInstaller) {

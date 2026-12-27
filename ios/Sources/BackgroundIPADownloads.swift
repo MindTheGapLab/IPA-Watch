@@ -2,31 +2,76 @@ import Combine
 import CryptoKit
 import Foundation
 
+/// Exact identity from the release's verified tvOS package, not from the
+/// source filename, release tag, or publisher's descriptive platform claim.
+struct TVDownloadExpectation: Codable, Equatable {
+    let bundleID: String
+    let version: String
+    let build: String
+
+    init?(package: VerifiedPackage, asset: Release.Asset) {
+        guard package.platform == .tvOS, package.assetURL == asset.url,
+              publicURL(asset.url.absoluteString) != nil,
+              isProductionIPA(asset.name),
+              !package.bundleID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !package.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              buildNumber(package.build) != nil else { return nil }
+        bundleID = package.bundleID
+        version = package.version
+        build = package.build
+    }
+
+    func matches(_ metadata: IPAMetadata) -> Bool {
+        metadata.platform == .tvOS &&
+        bundleID.caseInsensitiveCompare(metadata.bundleId) == .orderedSame &&
+        metadata.version == version && metadata.build == build
+    }
+}
+
 struct BackgroundIPARequest: Codable, Equatable {
     let id: UUID
     let asset: Release.Asset
     let installer: String
     let expectedBundleID: String?
     let createdAt: Date
+    // Optional keeps receipts from all earlier builds Codable-compatible.
+    let expectedTVOS: TVDownloadExpectation?
 
-    init(asset: Release.Asset, installer: SigningInstaller, expectedBundleID: String?, id: UUID = UUID(), createdAt: Date = Date()) {
+    init(asset: Release.Asset, installer: SigningInstaller, expectedBundleID: String?, id: UUID = UUID(),
+         createdAt: Date = Date(), expectedTVOS: TVDownloadExpectation? = nil) {
         self.id = id
         self.asset = asset
         self.installer = installer.rawValue
         self.expectedBundleID = expectedBundleID
         self.createdAt = createdAt
+        self.expectedTVOS = expectedTVOS
     }
 
     var fileName: String? {
         guard publicURL(asset.url.absoluteString) != nil else { return nil }
         let name = URL(fileURLWithPath: asset.name.replacingOccurrences(of: "\\", with: "/")).lastPathComponent
-        guard isAppIPA(name), !name.hasPrefix("."), name.utf8.count <= 240 else { return nil }
+        if let tv = expectedTVOS {
+            // TV packages are downloads only, with a positively verified
+            // platform and exact expected identity. Never offer an install.
+            guard installer == SigningInstaller.share.rawValue,
+                  let expectedBundleID,
+                  tv.bundleID.caseInsensitiveCompare(expectedBundleID) == .orderedSame,
+                  !tv.bundleID.isEmpty, !tv.version.isEmpty, buildNumber(tv.build) != nil,
+                  isProductionIPA(name) else { return nil }
+        } else if !isAppIPA(name) { return nil }
+        guard !name.hasPrefix("."), name.utf8.count <= 240 else { return nil }
         return name
     }
 }
 
 struct BackgroundIPAStorage {
+    static let maximumTransferBytes: Int64 = 3 * 1024 * 1024 * 1024
     let root: URL
+
+    static func transferSizeFits(received: Int64, expected: Int64) -> Bool {
+        received >= 0 && received <= maximumTransferBytes &&
+        (expected < 0 || expected <= maximumTransferBytes)
+    }
 
     static var application: Self {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -82,6 +127,12 @@ struct BackgroundIPAStorage {
             throw ImportError.invalidDownload
         }
         guard (200..<300).contains(http.statusCode) else { throw URLError(.badServerResponse) }
+        let fileValues = try temporary.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
+        guard fileValues.isRegularFile == true, fileValues.isSymbolicLink != true,
+              let size = fileValues.fileSize, size > 0,
+              Self.transferSizeFits(received: Int64(size), expected: http.expectedContentLength) else {
+            throw ImportError.invalidDownload
+        }
         let handle = try FileHandle(forReadingFrom: temporary)
         defer { try? handle.close() }
         guard try handle.read(upToCount: 4) == Data([0x50, 0x4B, 0x03, 0x04]) else {
@@ -98,10 +149,20 @@ struct BackgroundIPAStorage {
             guard actual == expected else { throw ImportError.invalidDownload }
         }
         let metadata = try IPAMetadata.read(temporary)
+        if let tv = request.expectedTVOS {
+            // Asset URLs may be replaced after checking; verify the actual
+            // finished archive again, including platform and version/build.
+            guard tv.matches(metadata) else { throw ImportError.invalidDownload }
+        } else if metadata.platform == .tvOS {
+            // A generic .ipa filename must not route a TV package into the
+            // ordinary iPhone workflow.
+            throw ImportError.invalidDownload
+        }
         if let expected = request.expectedBundleID,
            expected.caseInsensitiveCompare(metadata.bundleId) != .orderedSame {
             throw ImportError.invalidDownload
         }
+        guard read(request.id) == request else { throw ImportError.invalidDownload }
         // The URLSession file is only valid during its delegate call. Move it now,
         // and expose its final name only after checks complete.
         try FileManager.default.moveItem(at: temporary, to: destination)
@@ -224,10 +285,12 @@ final class BackgroundIPADownloads: ObservableObject {
         }
     }
 
-    func start(_ asset: Release.Asset, installer: SigningInstaller, expectedBundleID: String? = nil) {
+    func start(_ asset: Release.Asset, installer: SigningInstaller, expectedBundleID: String? = nil,
+               expectedTVOS: TVDownloadExpectation? = nil) {
         guard transfers[asset.url]?.status.isDownloading != true else { return }
         cancel(asset.url)
-        let request = BackgroundIPARequest(asset: asset, installer: installer, expectedBundleID: expectedBundleID)
+        let request = BackgroundIPARequest(asset: asset, installer: installer, expectedBundleID: expectedBundleID,
+                                           expectedTVOS: expectedTVOS)
         do {
             try storage.write(request)
             let task = session.downloadTask(with: URLRequest(url: asset.url, timeoutInterval: 90))
@@ -275,6 +338,7 @@ private final class BackgroundIPADownloadDelegate: NSObject, URLSessionDownloadD
     // The session owns a serial delegate queue; don't publish a SwiftUI update
     // for every network chunk when an IPA is several gigabytes.
     private var lastProgressAt: [UUID: TimeInterval] = [:]
+    private var oversizedTransfers = Set<UUID>()
 
     init(storage: BackgroundIPAStorage, progress: @escaping @MainActor (UUID, Int64, Int64) -> Void,
          result: @escaping @MainActor (UUID, Result<URL, Error>) -> Void,
@@ -294,6 +358,12 @@ private final class BackgroundIPADownloadDelegate: NSObject, URLSessionDownloadD
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
         guard let id = downloadTask.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
+        guard BackgroundIPAStorage.transferSizeFits(received: totalBytesWritten,
+                                                     expected: totalBytesExpectedToWrite) else {
+            oversizedTransfers.insert(id)
+            downloadTask.cancel()
+            return
+        }
         let now = ProcessInfo.processInfo.systemUptime
         guard now - (lastProgressAt[id] ?? -Double.infinity) >= 0.2 ||
                 totalBytesWritten == totalBytesExpectedToWrite else { return }
@@ -311,7 +381,11 @@ private final class BackgroundIPADownloadDelegate: NSObject, URLSessionDownloadD
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         guard let id = task.taskDescription.flatMap(UUID.init(uuidString:)) else { return }
         lastProgressAt[id] = nil
-        if let error { DispatchQueue.main.async { self.result(id, .failure(error)) } }
+        if oversizedTransfers.remove(id) != nil {
+            DispatchQueue.main.async { self.result(id, .failure(ImportError.invalidDownload)) }
+        } else if let error {
+            DispatchQueue.main.async { self.result(id, .failure(error)) }
+        }
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
