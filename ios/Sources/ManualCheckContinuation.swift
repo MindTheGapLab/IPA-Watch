@@ -1,5 +1,6 @@
 import BackgroundTasks
 import Foundation
+import OSLog
 import UIKit
 
 /// An iOS 26 continuation for a check that the user starts in the app. The
@@ -9,6 +10,7 @@ import UIKit
 @MainActor
 final class ManualCheckContinuation {
     static let shared = ManualCheckContinuation()
+    private let logger = Logger(subsystem: "org.ipawatch.app", category: "CheckAll")
     private let identifierPrefix = "org.ipawatch.app.check-all."
 
     private func identifier(_ id: UUID) -> String { identifierPrefix + id.uuidString }
@@ -35,17 +37,23 @@ final class ManualCheckContinuation {
         // identifiers. Such installs still use the legacy grace period.
         guard Bundle.main.bundleIdentifier == "org.ipawatch.app" else { return nil }
         let id = UUID()
-        guard register(id) else { return nil }
+        guard register(id) else {
+            logger.notice("Continued check registration failed")
+            return nil
+        }
         run = id
         onExpiration = expired
         status = (0, 1)
         let request = BGContinuedProcessingTaskRequest(identifier: identifier(id), title: "IPA Watch",
                                                        subtitle: WatchLanguage.text("checking"))
-        request.strategy = .fail
+        // Keep the current check running in the foreground while iOS waits
+        // for capacity, instead of silently giving up on system continuation.
+        request.strategy = .queue
         do {
             try BGTaskScheduler.shared.submit(request)
             return id
         } catch {
+            logger.notice("Continued check submission failed with code \((error as NSError).code, privacy: .public)")
             run = nil
             onExpiration = nil
             return nil

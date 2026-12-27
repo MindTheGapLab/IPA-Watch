@@ -1455,32 +1455,61 @@ final class WatchStore: ObservableObject {
     }
 
     private func mergeSource(_ entries: [TrackedApp], refreshUntracked: Bool = false) -> Int {
+        guard !entries.isEmpty else { return 0 }
+        struct EntryKey: Hashable {
+            let group: String
+            let variant: String
+        }
+        func matchKey(_ app: TrackedApp) -> EntryKey? {
+            guard let group = app.catalogGroup, let variant = app.catalogVariant else { return nil }
+            return EntryKey(group: group, variant: variant)
+        }
+
+        // Preserve the first match, as before. Index once and publish once rather
+        // than scanning the entire catalog and invalidating SwiftUI per field.
+        var merged = apps
+        var indices: [EntryKey: Int] = [:]
+        var ids = Set<String>()
+        for (index, app) in merged.enumerated() {
+            ids.insert(app.id)
+            if let key = matchKey(app), indices[key] == nil { indices[key] = index }
+        }
         for entry in entries {
-            // A catalog import may refresh its own copy, not relink a tracked
-            // app or move an identically named app out of a different source.
-            let sameVariant = apps.firstIndex { $0.isSameCatalogEntry(as: entry) }
-            guard let index = sameVariant else {
+            let key = matchKey(entry)
+            guard let key, let index = indices[key] else {
                 var incoming = entry
-                // Catalog entries are available to add; do not auto-add them to My Apps.
                 incoming.trackedExplicit = nil
                 incoming.monitorUpdates = nil
-                while apps.contains(where: { $0.id == incoming.id }) { incoming.key = incoming.id + ":catalog" }
-                apps.append(incoming)
+                while !ids.insert(incoming.id).inserted { incoming.key = incoming.id + ":catalog" }
+                if let key = matchKey(incoming), indices[key] == nil { indices[key] = merged.count }
+                merged.append(incoming)
                 continue
             }
-            // Preserve the user's saved record/location/version; refresh source metadata only.
-            apps[index].name = apps[index].name ?? entry.name
-            apps[index].iconURL = entry.iconURL ?? apps[index].iconURL
-            apps[index].provider = .source
-            if let sourceURL = entry.sourceURL { apps[index].sourceURL = sourceURL }
-            apps[index].catalogID = entry.catalogID ?? apps[index].catalogID
-            apps[index].catalogLabel = entry.catalogLabel ?? apps[index].catalogLabel
-            apps[index].sourceMissing = nil
-            apps[index].showcase = entry.showcase
-            if apps[index].latest == nil || (refreshUntracked && !apps[index].inMyApps) {
-                apps[index].latest = entry.latest
+            var app = merged[index]
+            app.name = app.name ?? entry.name
+            app.iconURL = entry.iconURL ?? app.iconURL
+            app.provider = .source
+            if let sourceURL = entry.sourceURL { app.sourceURL = sourceURL }
+            app.catalogID = entry.catalogID ?? app.catalogID
+            app.catalogLabel = entry.catalogLabel ?? app.catalogLabel
+            app.sourceMissing = nil
+            app.showcase = entry.showcase
+            if app.latest == nil || (refreshUntracked && !app.inMyApps) {
+                app.latest = entry.latest
             }
+            let updatedKey = matchKey(app)
+            if updatedKey != key {
+                // A legacy record can acquire catalog metadata and change its
+                // key. Restore first-match semantics for this uncommon case.
+                indices.removeValue(forKey: key)
+                if let next = merged.indices.first(where: { $0 != index && matchKey(merged[$0]) == key }) {
+                    indices[key] = next
+                }
+                if let updatedKey { indices[updatedKey] = min(index, indices[updatedKey] ?? index) }
+            }
+            merged[index] = app
         }
+        apps = merged
         return entries.count
     }
 
@@ -2000,7 +2029,7 @@ final class WatchStore: ObservableObject {
     }
 
     @discardableResult
-    private func runCheckSession(_ initial: CheckSession) async -> Bool {
+    private func runCheckSession(_ initial: CheckSession, retryAfterExpiration: Bool = true) async -> Bool {
         guard !checkingAll, manualCheck == nil, !initial.isComplete else { return false }
         guard initial.userInitiated == true else { return await performCheckSession(initial) }
         let work = Task { await self.performCheckSession(initial) }
@@ -2032,9 +2061,11 @@ final class WatchStore: ObservableObject {
         }
         continuedCheckID = nil
         endCheckBackgroundExecution()
-        if !completed, work.isCancelled, isActive, !Task.isCancelled {
-            // A foreground transition can arrive while expired work is still winding down.
-            await resumeInterruptedCheckIfNeeded()
+        if !completed, retryAfterExpiration, work.isCancelled, isActive, !Task.isCancelled,
+           let checkpoint = checkSession, !checkpoint.isComplete {
+            // If foregrounding beat teardown, retry exactly the unfinished
+            // checkpoint. Return the resumed outcome to the original UI caller.
+            return await runCheckSession(checkpoint, retryAfterExpiration: false)
         }
         return completed
     }

@@ -1,4 +1,5 @@
 import XCTest
+import Combine
 import UIKit
 @testable import IPAWatch
 
@@ -206,6 +207,65 @@ final class CheckResumeTests: XCTestCase {
         XCTAssertTrue(done)
         XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[0].id), 2)
         XCTAssertEqual(store.checkProgress?.completed, apps.count)
+    }
+
+    @MainActor
+    func testReturningBeforeExpirationTeardownReportsResumedCompletion() async throws {
+        let defaults = try makeDefaults()
+        let apps = makeApps(3)
+        defaults.set(try JSONEncoder().encode(apps), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        CheckResumeFixtureProtocol.reset()
+        CheckResumeFixtureProtocol.delay = 0.4
+        CheckResumeFixtureProtocol.delayByRepo = [apps[0].id: 0.02]
+        var expiration: (() -> Void)?
+        var starts = 0
+        let token = UIBackgroundTaskIdentifier(rawValue: 42)
+        let store = makeStore(defaults, background: CheckBackgroundExecution(begin: { handler in
+            starts += 1
+            expiration = handler
+            return token
+        }, end: { _ in }))
+        let original = Task { await store.checkAll() }
+        for _ in 0..<100 where store.checkProgress?.completed != 1 {
+            try await Task.sleep(for: .milliseconds(5))
+        }
+        XCTAssertEqual(store.checkProgress?.completed, 1)
+        store.setActive(false)
+        try XCTUnwrap(expiration)()
+        // Same main-actor turn: the UI becomes active before cleanup can run.
+        store.setActive(true)
+        CheckResumeFixtureProtocol.delay = 0.01
+        let completed = await original.value
+        XCTAssertTrue(completed)
+        XCTAssertEqual(starts, 2)
+        XCTAssertEqual(store.checkProgress?.completed, apps.count)
+        XCTAssertEqual(CheckResumeFixtureProtocol.requestCount(repo: apps[0].id), 1)
+    }
+
+    @MainActor
+    func testLargeCatalogRefreshPublishesOneSnapshotAndPreservesTrackedApp() async throws {
+        let defaults = try makeDefaults()
+        let url = try XCTUnwrap(URL(string: "https://example.com/large.json"))
+        var prior = (0..<1000).map { self.catalogEntry("App\($0)", version: "1", url: url) }
+        prior[0].installed = "1"
+        prior[0].monitorUpdates = false
+        defaults.set(try JSONEncoder().encode(prior), forKey: "ipa-watch-v1")
+        defaults.set(false, forKey: "ipa-watch-periodic")
+        let store = WatchStore(defaults: defaults, notificationDelivery: QuietNotifications(), catalogLoader: { _, _ in
+            (0..<1100).map { self.catalogEntry("App\($0)", version: "2", url: url) }
+        })
+        var changes = 0
+        let subscription = store.$apps.dropFirst().sink { _ in changes += 1 }
+        defer { subscription.cancel() }
+        let completed = await store.checkAll()
+        XCTAssertTrue(completed)
+        XCTAssertEqual(changes, 1)
+        XCTAssertEqual(store.apps.count, 1100)
+        XCTAssertEqual(store.apps.first?.installed, "1")
+        XCTAssertEqual(store.apps.first?.latest?.tag, "1")
+        XCTAssertEqual(store.apps.last?.latest?.tag, "2")
+        XCTAssertEqual(store.apps.filter(\.inMyApps).count, 1)
     }
 
     private func catalogEntry(_ name: String, version: String, url: URL) -> TrackedApp {
