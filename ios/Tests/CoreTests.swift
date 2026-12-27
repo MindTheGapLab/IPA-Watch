@@ -497,6 +497,33 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(SigningInstaller.feather.needsLocalIPA(for: asset, bundleID: "com.husk.app"))
     }
 
+    func testYTKACEVariantPersistsAcrossReleaseRename() throws {
+        let url = try XCTUnwrap(URL(string: "https://github.com/itzzace/ytkace/releases/tag/v1.3.1"))
+        func asset(_ name: String) -> Release.Asset {
+            Release.Asset(name: name, url: url.appendingPathComponent(name))
+        }
+        let standard = asset("YTKACE_1.3.1_YouTube_21.51.1.ipa")
+        let ios16 = asset("YTKACE_1.3.1_YouTube_iOS16_21.33.6.ipa")
+        let release = Release(tag: "v1.3.1", url: url, assets: [standard, ios16])
+        var app = TrackedApp(repo: "itzzace/ytkace", installed: "21.50.4", latest: release)
+        XCTAssertNil(app.selectedPackage(release))
+        app.preferredIPAName = "YTKACE_1.2.2_YouTube_21.50.4.ipa"
+        let restored = try JSONDecoder().decode(TrackedApp.self, from: JSONEncoder().encode(app))
+        XCTAssertEqual(restored.selectedPackage(release)?.name, standard.name)
+        app.preferredIPAName = "YTKACE_1.2.2_YouTube_iOS16_21.33.6.ipa"
+        XCTAssertEqual(app.selectedPackage(release)?.name, ios16.name)
+        let standardOnly = Release(tag: "v1.3.1", url: url, assets: [standard])
+        XCTAssertNil(app.selectedPackage(standardOnly))
+        app.preferredIPAName = "YTKACE_1.2.2_YouTube_21.50.4.ipa"
+        let ambiguous = Release(tag: "v1.3.1", url: url, assets: [standard, asset("YTKACE_1.3.1_YouTube_21.51.2.ipa")])
+        XCTAssertNil(app.selectedPackage(ambiguous))
+        app.preferredIPAName = "YTKACE_1.3.1_YouTube_21.51.1.ipa"
+        XCTAssertEqual(app.selectedPackage(ambiguous)?.name, standard.name)
+        app.preferredIPAName = "YTKACE_1.2.2_YouTube_21.50.4.ipa"
+        app.repo = "unrelated/repo"
+        XCTAssertNil(app.selectedPackage(release))
+    }
+
     func testPackageVariantSeparatesASJTokAndRejectsStandaloneSideStore() throws {
         let url = try XCTUnwrap(URL(string: "https://github.com/asjrx/ASJTok/releases/download/v1.4.1/ASJTok-1.4.1_47.6.0-plugins.ipa"))
         let asset = Release.Asset(name: "ASJTok-1.4.1_47.6.0-plugins.ipa", url: url)

@@ -228,6 +228,14 @@ struct TrackedApp: Identifiable, Codable {
             if isASJTok, let variant = asjTokAssetVariant(name) {
                 return release.assets.first { asjTokAssetVariant($0.name) == variant }
             }
+            if repo.lowercased() == "itzzace/ytkace",
+               let variant = ytkaceIPAVariant(name) {
+                // The publisher embeds both tweak and base version in filenames.
+                // Reuse the selected variant, never silently switch variants.
+                if let exact = release.assets.first(where: { $0.name == name }) { return exact }
+                let matches = release.assets.filter { ytkaceIPAVariant($0.name) == variant }
+                return matches.count == 1 ? matches.first : nil
+            }
             return release.assets.first { $0.name == name }
         }
         return release.assets.count == 1 && !isASJTok ? release.assets.first : nil
@@ -321,6 +329,19 @@ struct TrackedApp: Identifiable, Codable {
         }
         return ([reason, source, selectedChannel.rawValue, release.tag, preferredIPAName ?? ""] + assets.sorted()).joined(separator: "\n")
     }
+}
+
+// Publisher-specific, anchored filename patterns. No guessing for unknown
+// variants, no effect on other repositories, no change to IPA verification.
+private enum YTKACEIPAVariant { case standard, iOS16 }
+
+private func ytkaceIPAVariant(_ name: String) -> YTKACEIPAVariant? {
+    let stem = name.lowercased()
+    let standard = #"^ytkace_[0-9]+(?:\.[0-9]+)+_youtube_[0-9]+(?:\.[0-9]+)+\.ipa$"#
+    let ios16 = #"^ytkace_[0-9]+(?:\.[0-9]+)+_youtube_ios16_[0-9]+(?:\.[0-9]+)+\.ipa$"#
+    if stem.range(of: ios16, options: .regularExpression) != nil { return .iOS16 }
+    if stem.range(of: standard, options: .regularExpression) != nil { return .standard }
+    return nil
 }
 
 func asjTokAssetVersions(_ name: String) -> (tweak: String, base: String)? {
