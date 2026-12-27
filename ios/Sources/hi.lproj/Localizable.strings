@@ -420,3 +420,21 @@
 "inventory-clear-search" = "खोज साफ़ करें";
 "theme-firelight" = "अग्नि की चमक";
 "theme-ronin" = "रोनिन";
+
+"personal-ai-toggle" = "अपना AI एजेंट चुनें";
+
+"local-sign-expanded-limit" = "अनज़िप की गई IPA फ़ाइल 3 GB की सीमा से बड़ी है (IPA-03)।";
+
+"local-sign-insufficient-space" = "इस IPA को सुरक्षित रूप से अनज़िप और दोबारा साइन करने के लिए पर्याप्त स्टोरेज नहीं है (IPA-04)।";
+
+"local-paired-active-method" = "इंस्टॉल करने का तरीका: पेयरिंग (बीटा)। उन्नत साइनिंग सेटिंग में बदलें।";
+
+"local-paired-optional-guide" = "सामान्य इंस्टॉलेशन का वैकल्पिक तरीका। LocalDevVPN से कनेक्ट करें और इसे केवल तभी चालू करें जब पेयरिंग के ज़रिए इंस्टॉल करना चाहें।";
+
+"local-paired-pair-first" = "पहले सेटिंग में इस iPhone को पेयर करें।";
+
+"local-paired-dns-guide" = "स्थानीय HTTPS पते की पुष्टि नहीं हो सकी। किसी दूसरे नेटवर्क को आज़माएँ या LocalDevVPN से कनेक्ट करने के बाद उन्नत सेटिंग में पेयरिंग द्वारा इंस्टॉलेशन चालू करें।";
+
+"local-paired-open-settings" = "पेयरिंग इंस्टॉलेशन की सेटिंग खोलें";
+
+"notification-update-available-format" = "अपडेट उपलब्ध है: %@";

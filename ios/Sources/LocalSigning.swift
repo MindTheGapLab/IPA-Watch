@@ -12,6 +12,8 @@ import Zsign
 
 enum LocalSigningFailure: String, Error {
     case archive = "local-sign-invalid-archive"
+    case expandedLimit = "local-sign-expanded-limit"
+    case insufficientSpace = "local-sign-insufficient-space"
     case identity = "local-sign-invalid-identity"
     case appExtension = "local-sign-app-extension"
     case nestedApp = "local-sign-nested-app"
@@ -33,7 +35,19 @@ struct LocalSigningOperation: Sendable {
     var replacementBundleID: String? = nil
 
     private static let queue = DispatchQueue(label: "org.ipawatch.app.local-signing", qos: .userInitiated)
-    private static let maximumExpandedBytes: UInt64 = 1024 * 1024 * 1024
+    // Bounded archive expansion. Never remove path, symlink, entry-count,
+    // signature, identity or entitlement checks to accommodate large IPAs.
+    private static let maximumExpandedBytes: UInt64 = 3 * 1024 * 1024 * 1024
+
+    static func archiveExpansionFits(existing: UInt64, entry: UInt64) -> Bool {
+        entry <= maximumExpandedBytes && existing <= maximumExpandedBytes - entry
+    }
+
+    static func hasWorkspaceCapacity(expanded: UInt64, free: UInt64) -> Bool {
+        // Allow for extracted contents and a second output copy, plus reserve.
+        guard expanded <= maximumExpandedBytes else { return false }
+        return free >= expanded * 2 + 256 * 1024 * 1024
+    }
 
     func run() async throws -> URL {
         try await withCheckedThrowingContinuation { continuation in
@@ -98,8 +112,10 @@ struct LocalSigningOperation: Sendable {
         for entry in archive {
             guard let clean = Self.safeEntryPath(entry.path), entry.type != .symlink,
                   seen.insert(clean.precomposedStringWithCanonicalMapping.lowercased()).inserted,
-                  seen.count <= 30_000, UInt64(entry.uncompressedSize) <= Self.maximumExpandedBytes - expanded
+                  seen.count <= 30_000
             else { throw LocalSigningFailure.archive }
+            guard Self.archiveExpansionFits(existing: expanded, entry: UInt64(entry.uncompressedSize))
+            else { throw LocalSigningFailure.expandedLimit }
             expanded += UInt64(entry.uncompressedSize)
             let path = clean.split(separator: "/")
             if path.count > 1 {
@@ -127,6 +143,10 @@ struct LocalSigningOperation: Sendable {
             files.append((entry, inputRoot.appendingPathComponent(clean)))
         }
         guard appRoots.count == 1, let root = appRoots.first else { throw LocalSigningFailure.archive }
+        guard let space = try? fm.attributesOfFileSystem(forPath: inputRoot.path),
+              let free = space[.systemFreeSize] as? NSNumber,
+              Self.hasWorkspaceCapacity(expanded: expanded, free: free.uint64Value)
+        else { throw LocalSigningFailure.insufficientSpace }
         for (entry, destination) in files.sorted(by: { $0.1.path < $1.1.path }) {
             if entry.type == .directory {
                 try fm.createDirectory(at: destination, withIntermediateDirectories: true, attributes: protection)

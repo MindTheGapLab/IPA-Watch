@@ -420,3 +420,21 @@
 "inventory-clear-search" = "Effacer la recherche";
 "theme-firelight" = "Feu de camp";
 "theme-ronin" = "Ronin";
+
+"personal-ai-toggle" = "Choisissez votre agent IA";
+
+"local-sign-expanded-limit" = "L’IPA décompressé dépasse la limite de 3 Go (IPA-03).";
+
+"local-sign-insufficient-space" = "Espace disponible insuffisant pour décompresser et signer à nouveau cet IPA en toute sécurité (IPA-04).";
+
+"local-paired-active-method" = "Méthode d’installation : jumelage (bêta). Modifiez-la dans les réglages avancés de signature.";
+
+"local-paired-optional-guide" = "Alternative facultative à l’installation normale. Connectez LocalDevVPN et activez cette option uniquement si vous souhaitez installer via le jumelage.";
+
+"local-paired-pair-first" = "Jumelez d’abord cet iPhone dans Réglages.";
+
+"local-paired-dns-guide" = "L’adresse HTTPS locale n’a pas pu être vérifiée. Essayez un autre réseau ou activez l’installation par jumelage dans les réglages avancés après avoir connecté LocalDevVPN.";
+
+"local-paired-open-settings" = "Ouvrir les réglages d’installation par jumelage";
+
+"notification-update-available-format" = "Mise à jour disponible : %@";

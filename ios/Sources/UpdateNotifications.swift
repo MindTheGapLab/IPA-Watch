@@ -42,6 +42,10 @@ struct UpdateNotice {
     let version: String
     let iconData: Data?
     let iconURL: URL?
+
+    func notificationBody(format: String = WatchLanguage.text("notification-update-available-format")) -> String {
+        String(format: format, version)
+    }
 }
 
 @MainActor
@@ -83,8 +87,7 @@ struct SystemNotificationDelivery: NotificationDelivery {
     func postUpdate(_ update: UpdateNotice) async throws {
         let content = UNMutableNotificationContent()
         content.title = update.name
-        let installed = update.installed.isEmpty ? WatchLanguage.text("unknown-version") : update.installed
-        content.body = String(format: WatchLanguage.text("Installed %@ · Update %@"), installed, update.version)
+        content.body = update.notificationBody()
         content.sound = .default
         content.threadIdentifier = "ipa-watch-updates"
         content.userInfo = ["updateAppID": update.appID]

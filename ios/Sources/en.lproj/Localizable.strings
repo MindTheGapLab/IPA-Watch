@@ -471,7 +471,7 @@
 "catalog-search-identity-review" = "Identity needs review";
 "ai-search-fallback" = "Fallback search";
 "personal-ai-settings" = "AI Search";
-"personal-ai-toggle" = "Use your API key";
+"personal-ai-toggle" = "Choose your AI agent";
 "personal-ai-provider" = "Provider";
 "personal-ai-model" = "Free model";
 "personal-ai-help" = "Ranks known public GitHub links when you request a fallback search. It does not browse the web.";
@@ -725,3 +725,8 @@
 "local-paired-pair-first" = "Pair this iPhone in Settings first.";
 "local-paired-dns-guide" = "The local HTTPS address could not be verified. Try another network or enable optional paired installation in Advanced settings after connecting LocalDevVPN.";
 "local-paired-open-settings" = "Open paired installation settings";
+
+"local-sign-expanded-limit" = "The uncompressed IPA exceeds the 3 GB limit (IPA-03).";
+"local-sign-insufficient-space" = "Not enough available storage to safely unpack and re-sign this IPA (IPA-04).";
+
+"notification-update-available-format" = "Update available: %@";

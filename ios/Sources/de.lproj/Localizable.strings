@@ -420,3 +420,21 @@
 "inventory-clear-search" = "Suche löschen";
 "theme-firelight" = "Feuerlicht";
 "theme-ronin" = "Ronin";
+
+"personal-ai-toggle" = "KI-Agent auswählen";
+
+"local-sign-expanded-limit" = "Die entpackte IPA überschreitet das Limit von 3 GB (IPA-03).";
+
+"local-sign-insufficient-space" = "Nicht genügend freier Speicher, um diese IPA sicher zu entpacken und erneut zu signieren (IPA-04).";
+
+"local-paired-active-method" = "Installationsmethode: Kopplung (Beta). In den erweiterten Signiereinstellungen ändern.";
+
+"local-paired-optional-guide" = "Optionale Alternative zur normalen Installation. Verbinde LocalDevVPN und aktiviere diese Option nur, wenn du über die Kopplung installieren möchtest.";
+
+"local-paired-pair-first" = "Kopple dieses iPhone zuerst in den Einstellungen.";
+
+"local-paired-dns-guide" = "Die lokale HTTPS-Adresse konnte nicht überprüft werden. Versuche ein anderes Netzwerk oder aktiviere nach dem Verbinden von LocalDevVPN die optionale gekoppelte Installation in den erweiterten Einstellungen.";
+
+"local-paired-open-settings" = "Einstellungen für gekoppelte Installation öffnen";
+
+"notification-update-available-format" = "Update verfügbar: %@";

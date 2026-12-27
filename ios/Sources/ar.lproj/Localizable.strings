@@ -474,7 +474,7 @@
 "catalog-search-identity-review" = "الهوية تحتاج مراجعة";
 "ai-search-fallback" = "بحث احتياطي";
 "personal-ai-settings" = "البحث بالذكاء الاصطناعي";
-"personal-ai-toggle" = "استخدم مفتاحك";
+"personal-ai-toggle" = "اختر وكيل الذكاء الاصطناعي";
 "personal-ai-provider" = "المزوّد";
 "personal-ai-model" = "الموديل المجاني";
 "personal-ai-help" = "يرتّب روابط GitHub العامة المعروفة بطلب منك. لا يتصفح الويب.";
@@ -728,3 +728,8 @@
 "local-paired-pair-first" = "اربط هذا الآيفون من الإعدادات أولاً.";
 "local-paired-dns-guide" = "تعذر التحقق من عنوان HTTPS المحلي. جرّب شبكة أخرى أو فعّل التثبيت الاختياري بالاقتران من الإعدادات المتقدمة بعد تشغيل LocalDevVPN.";
 "local-paired-open-settings" = "فتح إعدادات التثبيت بالاقتران";
+
+"local-sign-expanded-limit" = "حجم ملف IPA بعد فك الضغط يتجاوز الحد 3 GB (IPA-03).";
+"local-sign-insufficient-space" = "المساحة المتاحة لا تكفي لفك وتوقيع ملف IPA بأمان (IPA-04).";
+
+"notification-update-available-format" = "يتوفر تحديث: %@";

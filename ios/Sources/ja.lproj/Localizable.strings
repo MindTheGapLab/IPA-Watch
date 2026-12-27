@@ -420,3 +420,21 @@
 "inventory-clear-search" = "検索をクリア";
 "theme-firelight" = "焚き火";
 "theme-ronin" = "浪人";
+
+"personal-ai-toggle" = "AIエージェントを選択";
+
+"local-sign-expanded-limit" = "展開後のIPAが3 GBの上限を超えています（IPA-03）。";
+
+"local-sign-insufficient-space" = "このIPAを安全に展開して再署名するための空き容量が不足しています（IPA-04）。";
+
+"local-paired-active-method" = "インストール方法：ペアリング（ベータ）。署名の詳細設定で変更できます。";
+
+"local-paired-optional-guide" = "通常のインストールに代わる任意の方法です。LocalDevVPNに接続し、ペアリング経由でインストールする場合のみ有効にしてください。";
+
+"local-paired-pair-first" = "先に設定でこのiPhoneをペアリングしてください。";
+
+"local-paired-dns-guide" = "ローカルHTTPSアドレスを確認できませんでした。別のネットワークを試すか、LocalDevVPNに接続後、詳細設定でペアリングによるインストールを有効にしてください。";
+
+"local-paired-open-settings" = "ペアリングによるインストール設定を開く";
+
+"notification-update-available-format" = "アップデートがあります：%@";
