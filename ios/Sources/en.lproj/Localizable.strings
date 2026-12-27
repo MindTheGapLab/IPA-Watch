@@ -711,3 +711,5 @@
 "local-paired-self-update" = "Use the HTTPS installation method to update IPA Watch itself.";
 "local-paired-installing" = "Installing through paired iPhone…";
 "local-paired-verified" = "Installation verified on this iPhone.";
+
+"theme-original-bundled" = "Original theme included";

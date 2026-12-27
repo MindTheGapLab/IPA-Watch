@@ -40,6 +40,30 @@ final class OriginalTendieTests: XCTestCase {
         }
     }
 
+    func testBundledOriginalFramesAreAvailableOfflineWithoutDownload() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fm = FileManager.default
+        for pack in OriginalTendiePack.allCases {
+            let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: pack.rawValue, withExtension: "tendies"))
+            let folder = try OriginalTendieDisk.folder(pack)
+            defer { try? fm.removeItem(at: folder) }
+            try OriginalTendieDisk.install(pack, archiveURL: url)
+            let bundle = root.appendingPathComponent("BundledOriginalTendies", isDirectory: true)
+            try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+            let dest = bundle.appendingPathComponent(folder.lastPathComponent, isDirectory: true)
+            try fm.copyItem(at: folder, to: dest)
+            let selected = try XCTUnwrap(OriginalTendieDisk.bundledFolder(pack, resourceRoot: root))
+            XCTAssertEqual(selected.path, dest.path)
+            let image = try XCTUnwrap(OriginalTendieDisk.loadFrame(pack, index: pack.frameCount / 2, framesDirectory: selected))
+            XCTAssertEqual(image.width, 584)
+            XCTAssertEqual(image.height, 1264)
+            let wrongMarker = selected.appendingPathComponent("verified.sha256")
+            try "wrong".write(to: wrongMarker, atomically: true, encoding: .utf8)
+            XCTAssertNil(OriginalTendieDisk.bundledFolder(pack, resourceRoot: root))
+        }
+    }
+
     func testInvalidDownloadCannotInstallTheme() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

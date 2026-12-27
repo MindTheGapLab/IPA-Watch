@@ -31,19 +31,43 @@ enum OriginalTendiePack: String, CaseIterable, Sendable {
 }
 
 enum OriginalTendieDisk {
-    static func folder(_ pack: OriginalTendiePack) throws -> URL {
+    private static func directoryName(_ pack: OriginalTendiePack) -> String {
+        pack.rawValue + "-" + String(pack.sha256.prefix(16))
+    }
+
+    private static func writableFolder(_ pack: OriginalTendiePack) throws -> URL {
         try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                     appropriateFor: nil, create: true)
             .appendingPathComponent("OriginalTendies", isDirectory: true)
-            .appendingPathComponent(pack.rawValue + "-" + String(pack.sha256.prefix(16)), isDirectory: true)
+            .appendingPathComponent(directoryName(pack), isDirectory: true)
     }
 
-    static func installed(_ pack: OriginalTendiePack) -> Bool {
-        guard let folder = try? folder(pack),
-              let marker = try? String(contentsOf: folder.appendingPathComponent("verified.sha256"), encoding: .utf8),
+    // Private test packaging can include verified original JPEG frames as
+    // immutable, app-signed resources. Never copy or download them at runtime.
+    static func bundledFolder(_ pack: OriginalTendiePack,
+                              resourceRoot: URL? = Bundle.main.resourceURL) -> URL? {
+        guard let candidate = resourceRoot?
+            .appendingPathComponent("BundledOriginalTendies", isDirectory: true)
+            .appendingPathComponent(directoryName(pack), isDirectory: true),
+              hasVerifiedFrames(pack, in: candidate) else { return nil }
+        return candidate
+    }
+
+    static func folder(_ pack: OriginalTendiePack) throws -> URL {
+        if let bundled = bundledFolder(pack) { return bundled }
+        return try writableFolder(pack)
+    }
+
+    private static func hasVerifiedFrames(_ pack: OriginalTendiePack, in folder: URL) -> Bool {
+        guard let marker = try? String(contentsOf: folder.appendingPathComponent("verified.sha256"), encoding: .utf8),
               marker == pack.sha256 else { return false }
         return FileManager.default.fileExists(atPath: folder.appendingPathComponent("0.jpg").path)
             && FileManager.default.fileExists(atPath: folder.appendingPathComponent("\(pack.frameCount - 1).jpg").path)
+    }
+
+    static func installed(_ pack: OriginalTendiePack) -> Bool {
+        guard let folder = try? folder(pack) else { return false }
+        return hasVerifiedFrames(pack, in: folder)
     }
 
     static func install(_ pack: OriginalTendiePack, archiveURL: URL) throws {
@@ -74,7 +98,7 @@ enum OriginalTendieDisk {
             throw CocoaError(.fileReadCorruptFile)
         }
 
-        let destination = try folder(pack)
+        let destination = try writableFolder(pack)
         let root = destination.deletingLastPathComponent()
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         var excluded = root
@@ -104,8 +128,8 @@ enum OriginalTendieDisk {
         try fm.moveItem(at: stage, to: destination)
     }
 
-    static func loadFrame(_ pack: OriginalTendiePack, index: Int) -> CGImage? {
-        guard (0..<pack.frameCount).contains(index), let dir = try? folder(pack),
+    static func loadFrame(_ pack: OriginalTendiePack, index: Int, framesDirectory: URL? = nil) -> CGImage? {
+        guard (0..<pack.frameCount).contains(index), let dir = framesDirectory ?? (try? folder(pack)),
               let source = CGImageSourceCreateWithURL(dir.appendingPathComponent("\(index).jpg") as CFURL, nil)
         else { return nil }
         return CGImageSourceCreateImageAtIndex(source, 0, [
@@ -132,8 +156,11 @@ final class OriginalThemeStore: ObservableObject {
                 defer { try? FileManager.default.removeItem(at: temporary) }
                 guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode)
                 else { throw URLError(.badServerResponse) }
+                let owned = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".tendies")
+                try FileManager.default.moveItem(at: temporary, to: owned)
+                defer { try? FileManager.default.removeItem(at: owned) }
                 let job = Task.detached(priority: .utility) {
-                    try OriginalTendieDisk.install(pack, archiveURL: temporary)
+                    try OriginalTendieDisk.install(pack, archiveURL: owned)
                 }
                 try await job.value
                 self?.ready.insert(pack)
@@ -181,7 +208,7 @@ struct OriginalTendieBackdrop: View {
                 displayedPack = pack
                 start = ProcessInfo.processInfo.systemUptime
             }
-            guard !reduceTransparency, assets.ready.contains(pack) else { frame = nil; return }
+            guard !reduceTransparency, assets.ready.contains(pack), let framesDirectory = try? OriginalTendieDisk.folder(pack) else { frame = nil; return }
             var last = -1
             repeat {
                 guard !Task.isCancelled else { return }
@@ -190,7 +217,7 @@ struct OriginalTendieBackdrop: View {
                 let index = pack.frameIndex(at: elapsed)
                 if index != last {
                     let image = await Task.detached(priority: .utility) {
-                        OriginalTendieDisk.loadFrame(pack, index: index)
+                        OriginalTendieDisk.loadFrame(pack, index: index, framesDirectory: framesDirectory)
                     }.value
                     guard !Task.isCancelled else { return }
                     if let image { frame = image }
@@ -211,7 +238,11 @@ struct OriginalThemeDownloadRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if assets.ready.contains(pack) {
+            if OriginalTendieDisk.bundledFolder(pack) != nil {
+                Label("theme-original-bundled", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("ipa-watch-bundled-original-theme")
+            } else if assets.ready.contains(pack) {
                 Label("theme-original-ready", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.secondary)
             } else if assets.downloading == pack {

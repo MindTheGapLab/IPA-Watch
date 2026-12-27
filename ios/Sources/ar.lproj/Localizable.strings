@@ -714,3 +714,5 @@
 "local-paired-self-update" = "استخدم طريقة تثبيت HTTPS لتحديث IPA Watch نفسه.";
 "local-paired-installing" = "جارٍ التثبيت عبر اقتران الآيفون…";
 "local-paired-verified" = "تم التحقق من التثبيت على هذا الآيفون.";
+
+"theme-original-bundled" = "الثيم الأصلي مدمج";
