@@ -21,6 +21,8 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: IPA Watch
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UILaunchScreen: {}
         NSLocalNetworkUsageDescription: IPA Watch uses the local network to pair with this iPhone and read installed app versions.
         NSBonjourServices: [_remotepairing-pairable-host._tcp]

@@ -1141,6 +1141,8 @@ struct LocalSigningPage: View {
 #endif
             if let file {
                 ShareLink(item: file) { Label("local-sign-save", systemImage: "square.and.arrow.up") }
+                    .disabled(inProgress)
+                Text("local-sign-files-location").font(.caption).foregroundStyle(.secondary)
             }
         } header: {
             Text("local-sign-activity-section")
@@ -1266,7 +1268,7 @@ struct LocalSigningPage: View {
             guard pickingInput == nil else { return }
             password = ""
             for file in inputs.values {
-                try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                IPAUserFiles.removeTemporaryWorkspace(containing: file, prefix: "IPAWatchInput-")
             }
             inputs = [:]
             chosenNames = [:]
@@ -1295,22 +1297,38 @@ struct LocalSigningPage: View {
             guard length <= maximum else {
                 throw kind == .ipa ? LocalSigningFailure.inputLimit : LocalSigningFailure.archive
             }
-            if kind == .ipa {
-                try LocalSigningSource.validateInputStorage(size: Int64(length), at: fm.temporaryDirectory)
+            let imported: URL
+            if kind == .ipa && IPAUserFiles.application.containsRegularIPA(selected) {
+                let meta = try IPAMetadata.read(selected)
+                guard meta.platform != .tvOS else { throw LocalSigningFailure.archive }
+                imported = selected
+            } else {
+                if kind == .ipa {
+                    try LocalSigningSource.validateInputStorage(size: Int64(length), at: fm.temporaryDirectory)
+                }
+                try fm.createDirectory(at: staging, withIntermediateDirectories: false,
+                                       attributes: [.protectionKey: FileProtectionType.complete,
+                                                    .posixPermissions: 0o700])
+                try fm.copyItem(at: selected, to: target)
+                let copiedLength = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize
+                guard copiedLength == length else { throw LocalSigningFailure.archive }
+                try fm.setAttributes([.protectionKey: FileProtectionType.complete,
+                                      .posixPermissions: 0o600], ofItemAtPath: target.path)
+                if kind == .ipa {
+                    let meta = try IPAMetadata.read(target)
+                    guard meta.platform != .tvOS else { throw LocalSigningFailure.archive }
+                    imported = try IPAUserFiles.application.moveValidatedIPA(from: target, into: .input,
+                                                                               preferredName: selected.lastPathComponent)
+                    try? fm.removeItem(at: staging)
+                } else {
+                    imported = target
+                }
             }
-            try fm.createDirectory(at: staging, withIntermediateDirectories: false,
-                                   attributes: [.protectionKey: FileProtectionType.complete,
-                                                .posixPermissions: 0o700])
-            try fm.copyItem(at: selected, to: target)
-            let copiedLength = try target.resourceValues(forKeys: [.fileSizeKey]).fileSize
-            guard copiedLength == length else { throw LocalSigningFailure.archive }
-            try fm.setAttributes([.protectionKey: FileProtectionType.complete,
-                                  .posixPermissions: 0o600], ofItemAtPath: target.path)
             if let previous = inputs[kind] {
-                try? fm.removeItem(at: previous.deletingLastPathComponent())
+                IPAUserFiles.removeTemporaryWorkspace(containing: previous, prefix: "IPAWatchInput-")
             }
             discardOutput()
-            inputs[kind] = target
+            inputs[kind] = imported
             if kind == .ipa { replacementBundleID = ""; bundleMessage = nil }
             chosenNames[kind] = selected.lastPathComponent
             fileMessage = nil
@@ -1347,7 +1365,7 @@ struct LocalSigningPage: View {
     }
 
     private func discardOutput() {
-        if let file { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        if let file { IPAUserFiles.removeTemporaryWorkspace(containing: file, prefix: "IPAWatchSigned-") }
         file = nil
     }
 
@@ -1375,7 +1393,7 @@ struct LocalSigningPage: View {
             password = ""
             for kind in [Input.certificate, .profile] {
                 if let file = inputs.removeValue(forKey: kind) {
-                    try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+                    IPAUserFiles.removeTemporaryWorkspace(containing: file, prefix: "IPAWatchInput-")
                 }
                 chosenNames.removeValue(forKey: kind)
             }
@@ -1520,8 +1538,16 @@ struct LocalSigningPage: View {
                 if let chosen {
                     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
                                                            attributes: [.protectionKey: FileProtectionType.complete])
-                    do { ipa = try await chosen.download(into: directory) }
-                    catch {
+                    do {
+                        let downloaded = try await chosen.download(into: directory)
+                        let metadata = try IPAMetadata.read(downloaded)
+                        guard metadata.platform != .tvOS,
+                              metadata.bundleId.caseInsensitiveCompare(chosen.bundleID) == .orderedSame
+                        else { throw LocalSigningFailure.archive }
+                        let name = URL(fileURLWithPath: chosen.asset.name.replacingOccurrences(of: "\\", with: "/")).lastPathComponent
+                        ipa = try IPAUserFiles.application.moveValidatedIPA(from: downloaded, into: .unsigned,
+                                                                             preferredName: name)
+                    } catch {
                         if let issue = error as? LocalSigningFailure, issue == .inputLimit || issue == .inputSpace {
                             status = LocalizedStringKey(issue.rawValue)
                         } else {
@@ -1559,9 +1585,15 @@ struct LocalSigningPage: View {
                                                      password: secret, expectedBundleID: chosen?.bundleID,
                                                      replacementBundleID: overrideID,
                                                      preferSeparateProfiles: separateProfiles)
-                let signed = try await operation.run()
+                let temporarySigned = try await operation.run()
+                defer { IPAUserFiles.removeTemporaryWorkspace(containing: temporarySigned, prefix: "IPAWatchSigned-") }
+                let signed: URL
+                do {
+                    signed = try IPAUserFiles.application.moveValidatedIPA(from: temporarySigned,
+                        into: exportOnly ? .output : .signed, preferredName: temporarySigned.lastPathComponent)
+                } catch { throw LocalSigningFailure.export }
+                file = signed
                 if exportOnly {
-                    file = signed
                     status = "local-sign-ready"
                 } else {
 #if IPA_WATCH_ONDEVICE_INSTALL
@@ -1569,7 +1601,7 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_DIRECT_SCAN
                     if transport == .paired {
                         phase = "local-paired-installing"
-                        defer { try? FileManager.default.removeItem(at: signed.deletingLastPathComponent()) }
+                        defer { IPAUserFiles.removeTemporaryWorkspace(containing: signed, prefix: "IPAWatchSigned-") }
                         do {
                             try await DirectInventory.installSignedPackage(signed, expectedBundleID: overrideID ?? chosen?.bundleID)
                             status = "local-paired-verified"
@@ -1587,14 +1619,14 @@ struct LocalSigningPage: View {
                             status = accepted ? "local-sign-confirm-ios" : "local-sign-install-request-failed"
                         }
                     } catch {
-                        try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
+                        IPAUserFiles.removeTemporaryWorkspace(containing: signed, prefix: "IPAWatchSigned-")
                         let diagnostic = LocalInstallDiagnostics.key(for: error)
                         status = LocalizedStringKey(diagnostic)
                         offerPairedInstall = diagnostic == "local-install-diag-dns" || diagnostic == "local-install-diag-dns-unavailable"
                     }
 #else
                     if let delivery = SigningInstallHandoff.configured {
-                    defer { try? FileManager.default.removeItem(at: signed.deletingLastPathComponent()) }
+                    defer { IPAUserFiles.removeTemporaryWorkspace(containing: signed, prefix: "IPAWatchSigned-") }
                     phase = "local-sign-preparing-install"
                     do {
                         let link = try await delivery.prepare(signedIPA: signed)
@@ -1605,7 +1637,7 @@ struct LocalSigningPage: View {
                         status = "local-sign-install-request-failed"
                     }
                     } else {
-                    try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
+                    IPAUserFiles.removeTemporaryWorkspace(containing: signed, prefix: "IPAWatchSigned-")
                     status = "local-sign-install-unavailable"
                 }
 #endif

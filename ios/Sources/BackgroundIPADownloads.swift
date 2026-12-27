@@ -67,6 +67,12 @@ struct BackgroundIPARequest: Codable, Equatable {
 struct BackgroundIPAStorage {
     static let maximumTransferBytes: Int64 = 3 * 1024 * 1024 * 1024
     let root: URL
+    let userFiles: IPAUserFiles?
+
+    init(root: URL, userFiles: IPAUserFiles? = nil) {
+        self.root = root
+        self.userFiles = userFiles
+    }
 
     static func transferSizeFits(received: Int64, expected: Int64) -> Bool {
         received >= 0 && received <= maximumTransferBytes &&
@@ -75,15 +81,52 @@ struct BackgroundIPAStorage {
 
     static var application: Self {
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        return Self(root: folder.appendingPathComponent("BackgroundIPADownloads", isDirectory: true))
+        return Self(root: folder.appendingPathComponent("BackgroundIPADownloads", isDirectory: true),
+                    userFiles: .application)
     }
 
     func directory(_ id: UUID) -> URL {
         root.appendingPathComponent(id.uuidString, isDirectory: true)
     }
 
-    func destination(_ request: BackgroundIPARequest) -> URL? {
+    private func legacyDestination(_ request: BackgroundIPARequest) -> URL? {
         request.fileName.map { directory(request.id).appendingPathComponent($0) }
+    }
+
+    func destination(_ request: BackgroundIPARequest) -> URL? {
+        guard let userFiles else { return legacyDestination(request) }
+        guard let name = request.fileName else { return nil }
+        return userFiles.destination(.unsigned, preferredName: name, id: request.id)
+    }
+
+    private func matchesStoredIdentity(_ file: URL, request: BackgroundIPARequest) -> Bool {
+        guard IPAUserFiles.isRegularIPA(file), let metadata = try? IPAMetadata.read(file) else { return false }
+        if let tv = request.expectedTVOS {
+            guard tv.matches(metadata) else { return false }
+        } else if metadata.platform == .tvOS { return false }
+        return request.expectedBundleID.map {
+            $0.caseInsensitiveCompare(metadata.bundleId) == .orderedSame
+        } ?? true
+    }
+
+    func readyFile(_ request: BackgroundIPARequest) -> URL? {
+        // Migrate previously completed private downloads without duplicating a
+        // large package. If migration fails, retain the old file and receipt.
+        if let userFiles {
+            if let target = destination(request), userFiles.containsRegularIPA(target),
+               matchesStoredIdentity(target, request: request) { return target }
+            if let old = legacyDestination(request), matchesStoredIdentity(old, request: request),
+               let name = request.fileName {
+                if let moved = try? userFiles.moveValidatedIPA(from: old, into: .unsigned,
+                                                               preferredName: name, id: request.id) {
+                    return moved
+                }
+                return old
+            }
+            return nil
+        }
+        guard let file = destination(request), FileManager.default.fileExists(atPath: file.path) else { return nil }
+        return file
     }
 
     func write(_ request: BackgroundIPARequest) throws {
@@ -118,6 +161,11 @@ struct BackgroundIPAStorage {
     }
 
     func remove(_ id: UUID) {
+        // Only private transfer receipts are disposable. If an old IPA was
+        // not yet migrated, keep it rather than silently deleting it.
+        if userFiles != nil, let request = read(id),
+           let old = legacyDestination(request), IPAUserFiles.isRegularIPA(old),
+           readyFile(request).map({ $0 == old }) != false { return }
         try? FileManager.default.removeItem(at: directory(id))
     }
 
@@ -165,6 +213,10 @@ struct BackgroundIPAStorage {
         guard read(request.id) == request else { throw ImportError.invalidDownload }
         // The URLSession file is only valid during its delegate call. Move it now,
         // and expose its final name only after checks complete.
+        if let userFiles, let name = request.fileName {
+            return try userFiles.moveValidatedIPA(from: temporary, into: .unsigned,
+                                                  preferredName: name, id: request.id, allowTransientFilename: true)
+        }
         try FileManager.default.moveItem(at: temporary, to: destination)
         return destination
     }
@@ -219,14 +271,10 @@ final class BackgroundIPADownloads: ObservableObject {
         for request in storage.all().sorted(by: { $0.createdAt < $1.createdAt }) {
             // Keep completed transfers available across relaunches without
             // keeping old multi-gigabyte exports indefinitely.
-            if let file = storage.destination(request), FileManager.default.fileExists(atPath: file.path) {
-                let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
-                    ?? request.createdAt
-                if Date().timeIntervalSince(modified) > 48 * 60 * 60 {
-                    storage.remove(request.id)
-                } else {
-                    transfers[request.asset.url] = Transfer(request: request, status: .ready(file))
-                }
+            if let file = storage.readyFile(request) {
+                // A completed package in Files remains until the owner moves
+                // or removes it. The old 48-hour cache policy must not delete it.
+                transfers[request.asset.url] = Transfer(request: request, status: .ready(file))
             } else {
                 transfers[request.asset.url] = Transfer(request: request, status: .downloading(0, 0))
             }
@@ -275,7 +323,7 @@ final class BackgroundIPADownloads: ObservableObject {
         for transfer in Array(transfers.values) where transfer.status.isDownloading {
             let request = transfer.request
             guard !live.contains(request.id), tasks[request.id] == nil else { continue }
-            if let file = storage.destination(request), FileManager.default.fileExists(atPath: file.path) {
+            if let file = storage.readyFile(request) {
                 complete(request.id, .success(file))
             } else {
                 // Explicit force quit is one example where iOS cancels transfers.

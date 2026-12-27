@@ -473,3 +473,5 @@
 "local-sign-standard-profile-note" = "La firma estándar usa el perfil seleccionado para la app y sus extensiones. Las capacidades dependen del perfil; iOS verifica la instalación.";
 
 "local-install-diag-dns-unavailable" = "Firmado. No se pudo resolver el nombre de instalación local tras reintentar (DNS-03).";
+
+"local-sign-files-location" = "Guardado en Archivos → En mi iPhone → IPA Watch → Signed u Output.";

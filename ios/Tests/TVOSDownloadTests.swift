@@ -68,6 +68,49 @@ final class TVOSDownloadTests: XCTestCase {
         }
     }
 
+    func testVerifiedTVDownloadPersistsInUnsignedAndSurvivesReceiptRemoval() throws {
+        let expected = try XCTUnwrap(TVDownloadExpectation(package: package, asset: asset))
+        let directory = try workspace()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = IPAUserFiles(root: directory.appendingPathComponent("Documents", isDirectory: true))
+        let storage = BackgroundIPAStorage(root: directory.appendingPathComponent("receipts"), userFiles: files)
+        let request = BackgroundIPARequest(asset: asset, installer: .share, expectedBundleID: expected.bundleID,
+                                           expectedTVOS: expected)
+        try storage.write(request)
+        let input = directory.appendingPathComponent("URLSession-temp")
+        try XCTUnwrap(Data(base64Encoded: tvData)).write(to: input)
+        let response = try XCTUnwrap(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+        let saved = try storage.stage(input, response: response, request: request)
+        XCTAssertEqual(saved.deletingLastPathComponent().standardizedFileURL.path,
+                       files.directory(.unsigned).standardizedFileURL.path)
+        XCTAssertEqual(saved.pathExtension, "ipa")
+        XCTAssertEqual(storage.readyFile(request), saved)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: input.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: storage.directory(request.id).appendingPathComponent(asset.name).path))
+        storage.remove(request.id)
+        XCTAssertNil(storage.read(request.id))
+        XCTAssertTrue(files.containsRegularIPA(saved))
+        XCTAssertEqual(try IPAMetadata.read(saved).platform, .tvOS)
+    }
+
+    func testLegacyVerifiedDownloadMigratesWithoutDuplication() throws {
+        let expected = try XCTUnwrap(TVDownloadExpectation(package: package, asset: asset))
+        let directory = try workspace()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = IPAUserFiles(root: directory.appendingPathComponent("Documents", isDirectory: true))
+        let storage = BackgroundIPAStorage(root: directory.appendingPathComponent("receipts"), userFiles: files)
+        let request = BackgroundIPARequest(asset: asset, installer: .share, expectedBundleID: expected.bundleID,
+                                           expectedTVOS: expected)
+        try storage.write(request)
+        let old = storage.directory(request.id).appendingPathComponent(asset.name)
+        try XCTUnwrap(Data(base64Encoded: tvData)).write(to: old)
+        let moved = try XCTUnwrap(storage.readyFile(request))
+        XCTAssertEqual(moved, storage.destination(request))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(files.containsRegularIPA(moved))
+        XCTAssertEqual(storage.readyFile(request), moved)
+    }
+
     func testLegacyReceiptDecodesAndCannotStageDisguisedTVFile() throws {
         let ordinary = Release.Asset(name: "generic.ipa", url: url)
         let request = BackgroundIPARequest(asset: ordinary, installer: .share, expectedBundleID: "org.example.tv")

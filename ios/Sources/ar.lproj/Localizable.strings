@@ -768,3 +768,5 @@
 "local-sign-standard-profile-note" = "يستخدم التوقيع العادي البروفايل المحدد للتطبيق وإضافاته. تعتمد الصلاحيات على البروفايل ويتحقق iOS من التثبيت.";
 
 "local-install-diag-dns-unavailable" = "تم التوقيع. تعذر العثور على عنوان التثبيت المحلي بعد إعادة المحاولة (DNS-03).";
+
+"local-sign-files-location" = "تم الحفظ في الملفات ← على الـ iPhone ← IPA Watch ← Signed أو Output.";

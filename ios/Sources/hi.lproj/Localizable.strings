@@ -473,3 +473,5 @@
 "local-sign-standard-profile-note" = "सामान्य हस्ताक्षर ऐप और एक्सटेंशन के लिए चुना प्रोफ़ाइल उपयोग करता है। क्षमताएँ प्रोफ़ाइल पर निर्भर हैं; iOS स्थापना सत्यापित करता है।";
 
 "local-install-diag-dns-unavailable" = "हस्ताक्षर हो गए। दोबारा कोशिश के बाद भी स्थानीय इंस्टॉलेशन होस्टनाम नहीं मिला (DNS-03)।";
+
+"local-sign-files-location" = "फ़ाइलें → मेरे iPhone पर → IPA Watch → Signed या Output में सहेजा गया।";

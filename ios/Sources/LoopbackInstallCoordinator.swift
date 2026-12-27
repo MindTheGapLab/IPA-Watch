@@ -148,7 +148,7 @@ final class LoopbackInstallCoordinator: ObservableObject {
               let fallback = info["CFBundleName"] as? String ?? info["CFBundleExecutable"] as? String
         else { throw LocalInstallManifest.Invalid.metadata }
         let title = info["CFBundleDisplayName"] as? String ?? fallback
-        outputDirectory = signedIPA.deletingLastPathComponent()
+        outputDirectory = IPAUserFiles.temporaryWorkspace(containing: signedIPA, prefix: "IPAWatchSigned-")
         background = UIApplication.shared.beginBackgroundTask(withName: "Local IPA Install") { [weak self] in
             Task { @MainActor in self?.finish() }
         }

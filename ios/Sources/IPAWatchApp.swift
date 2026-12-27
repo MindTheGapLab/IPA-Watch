@@ -158,6 +158,7 @@ struct IPAWatchApp: App {
         let language = WatchLanguage.resolve(languageChoice)
         WindowGroup {
             WatchView(storePresentation: storePresentation)
+                .onAppear { try? IPAUserFiles.application.ensureFolders() }
                 .environment(\.locale, Locale(identifier: language.rawValue))
                 .environment(\.layoutDirection, language.rightToLeft ? .rightToLeft : .leftToRight)
                 .onReceive(appDelegate.$selectedUpdate) { id in
