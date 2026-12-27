@@ -6318,7 +6318,7 @@ private struct IPACheckRadarPanel: View {
     let total: Int
     let accent: Color
 
-    private var maximumDiameter: CGFloat { scanning ? 264 : 204 }
+    private var maximumDiameter: CGFloat { scanning ? 264 : 146 }
 
     var body: some View {
         VStack(spacing: 13) {
@@ -6346,7 +6346,7 @@ private struct IPACheckRadarPanel: View {
             }
             .frame(maxWidth: .infinity, alignment: .center)
 
-            if scanning || !markers.isEmpty {
+            if scanning {
                 IPACheckRadarNameStream(markers: markers, scanning: scanning,
                                         active: active, accent: accent)
             }
