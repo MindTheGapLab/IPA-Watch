@@ -615,5 +615,66 @@
       "Keep both apps installed"
     ],
     "screenshots": []
+  },
+  {
+    "name": "VyseTV",
+    "bundle": "com.vyse.vyseTv",
+    "source": "https://gitlab.com/ayman707-ux/vysetvdownloads/-/releases/permalink/latest/downloads/VyseTV-unsigned.ipa",
+    "description": "A media player for iPhone and iPad.",
+    "features": [
+      "Browse and play your media",
+      "Connect your own playlists"
+    ],
+    "screenshots": []
+  },
+  {
+    "name": "Pelican",
+    "bundle": "",
+    "source": "https://apps.apple.com/kw/app/pelican-automotive-assistant/id1663683832",
+    "description": "Vehicle dashboard and maintenance tools.",
+    "features": [
+      "Dashboard widgets and vehicle information"
+    ],
+    "screenshots": []
+  },
+  {
+    "name": "MyRadar",
+    "bundle": "",
+    "source": "https://apps.apple.com/kw/app/myradar-weather-radar-forecast/id322439990",
+    "description": "Weather maps and forecast information.",
+    "features": [
+      "Weather radar and route awareness"
+    ],
+    "screenshots": []
+  },
+  {
+    "name": "Brave",
+    "bundle": "",
+    "source": "https://apps.apple.com/kw/app/brave-browser-private-web/id1052879175",
+    "description": "A web browser with a playlist for audio in CarPlay.",
+    "features": [
+      "Listen to saved audio while driving"
+    ],
+    "screenshots": []
+  },
+  {
+    "name": "Pocket Casts",
+    "bundle": "",
+    "source": "https://apps.apple.com/kw/app/pocket-casts-podcast-player/id414834813",
+    "description": "A podcast player with CarPlay support.",
+    "features": [
+      "Play podcasts and manage a listening queue"
+    ],
+    "screenshots": []
+  },
+  {
+    "name": "Waze",
+    "bundle": "",
+    "source": "https://apps.apple.com/kw/app/waze-navigation-live-traffic/id323229106",
+    "description": "Navigation with live traffic updates and CarPlay support.",
+    "features": [
+      "Turn-by-turn directions and traffic conditions"
+    ],
+    "screenshots": []
   }
 ]

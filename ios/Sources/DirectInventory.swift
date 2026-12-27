@@ -217,7 +217,6 @@ enum InstallTransport: Equatable {
     static func resolve(hasHTTPS: Bool, hasPairing: Bool, preferPaired: Bool) -> Self {
         if hasPairing && preferPaired { return .paired }
         if hasHTTPS { return .https }
-        if hasPairing { return .paired }
         return .unavailable
     }
 }

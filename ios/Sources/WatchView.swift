@@ -1290,10 +1290,14 @@ struct WatchView: View {
         ("Harbor", "", "https://github.com/fslalhaitham-crypto/harbor-on-ios-"),
         ("MovieBoxPro", "com.xd.mbp31", "https://www.movieboxpro.app/ipa"),
         ("CarCanvas", "com.carcanvas.wq", "https://linkpass888.github.io/Sideload/source.json"),
+        ("Pelican", "", "https://apps.apple.com/kw/app/pelican-automotive-assistant/id1663683832"),
+        ("MyRadar", "", "https://apps.apple.com/kw/app/myradar-weather-radar-forecast/id322439990"),
+        ("Brave", "", "https://apps.apple.com/kw/app/brave-browser-private-web/id1052879175"),
+        ("Pocket Casts", "", "https://apps.apple.com/kw/app/pocket-casts-podcast-player/id414834813"),
+        ("Waze", "", "https://apps.apple.com/kw/app/waze-navigation-live-traffic/id323229106"),
         ("Andarium", "", "https://raw.githubusercontent.com/imxieyi/Kernarium/main/sideload/source.json"),
         ("KeyReach", "dev.keyreach.beta", "https://github.com/ahalotaibi/KeyReach-Releases"),
         ("TubeHaus", "", "https://github.com/biolend83/tubehaus"),
-        ("rootshell", "", "https://apps.apple.com/us/app/rootshell-local-terminal-ssh/id6755794662"),
         ("iCTRL", "", "https://github.com/OpenMinis/iCTRL"),
         ("Minis", "", ""),
         ("iSH", "app.ish.iSH", "https://community-apps.sidestore.io/sidecommunity.json"),
@@ -1301,24 +1305,32 @@ struct WatchView: View {
         ("Stremio", "com.stremio.pal", "https://dl.strem.io/apple/altstore/source.json"),
         ("VidGrab", "com.t4mag0.vidgrab", "https://iamjhe08.github.io/repo/vidgrab-source.json"),
         ("Mori", "com.mori.downloader", "https://github.com/coflyn/Mori"),
+        ("VyseTV", "com.vyse.vyseTv", "https://gitlab.com/ayman707-ux/vysetvdownloads/-/releases/permalink/latest/downloads/VyseTV-unsigned.ipa"),
+        ("Ymir-iOS", "io.github.jmillz269.ymir", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
+        ("DolphiniOS (nightly)", "me.oatmealDome.DolphiniOS", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
+        ("ARMSX2 (Stable)", "com.armsx2.stable", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
         ("Husk", "com.husk.app", "https://itslevii.dev/repo.json"),
         ("ASJTok", "", "https://github.com/asjrx/ASJTok"),
         ("BHTikTok", "", "https://github.com/BandarHL/BHTikTok"),
         ("BHInstagram", "", "https://github.com/BandarHL/BHInstagram"),
         ("BHTwitter", "", "https://github.com/BandarHL/BHTwitter"),
         ("RyukGram", "com.burbn.instagram", "https://source.ryuksign.com/"),
-        ("RyukGram (Duplicate)", "com.ryuk.ryukgram", "https://source.ryuksign.com/")
+        ("RyukGram (Duplicate)", "com.ryuk.ryukgram", "https://source.ryuksign.com/"),
+        ("Apollo for Reddit", "com.christianselig.Apollo", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
+        ("NeoFreeBird-sideloaded-X", "com.atebits.Tweetie2", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
+        ("Unbound", "com.hammerandchisel.discord", "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"),
+        ("ytkace", "com.google.ios.youtube", "https://github.com/itzzace/ytkace")
     ]
 
     private let featuredNames = ["KeyReach", "Andarium", "TubeHaus"]
     private let addFeaturedNames = ["KeyReach", "SideStore", "SideTVstore", "LiveContainer", "Feather", "Stremio", "Andarium", "TubeHaus", "AltLoad", "WireGuard"]
 
     private let suggestedGroups = [
-        ("suggested-tools", ["WQFiles", "WQ Toolkit", "Regitela", "StikDebug", "GestaltX", "iCTRL", "rootshell", "Minis", "iSH", "iTorrent", "WireGuard"]),
+        ("suggested-tools", ["WQFiles", "WQ Toolkit", "Regitela", "StikDebug", "GestaltX", "iCTRL", "Minis", "iSH", "iTorrent", "WireGuard"]),
         ("suggested-signing", ["SideStore", "Feather", "SideInstaller", "AltLoad", "LiveContainer", "ryP0", "LCSign", "Zeus", "ESign Reborn", "Husk"]),
-        ("suggested-social", ["ASJTok", "BHTikTok", "BHInstagram", "BHTwitter", "RyukGram", "RyukGram (Duplicate)"]),
-        ("suggested-entertainment", ["Stremio", "MovieBoxPro", "Nuvio", "Harbor", "VidGrab", "Mori"]),
-        ("suggested-car", ["Carlizu", "CastCar", "CarScreen", "APTV", "CarCanvas"])
+        ("suggested-social", ["ASJTok", "BHTikTok", "BHInstagram", "BHTwitter", "RyukGram", "RyukGram (Duplicate)", "Apollo for Reddit", "NeoFreeBird-sideloaded-X", "Unbound", "ytkace"]),
+        ("suggested-entertainment", ["Stremio", "MovieBoxPro", "Nuvio", "Harbor", "VidGrab", "Mori", "VyseTV", "Ymir-iOS", "DolphiniOS (nightly)", "ARMSX2 (Stable)"]),
+        ("suggested-car", ["Carlizu", "CastCar", "CarScreen", "APTV", "CarCanvas", "Pelican", "MyRadar", "Brave", "Pocket Casts", "Waze"])
     ]
 
     private var suggestedAppsSection: some View {
@@ -1718,11 +1730,18 @@ struct WatchView: View {
         "Stremio": "https://i.imgur.com/ykZuH0r.png",
         "CarCanvas": "https://linkpass888.github.io/Sideload/assets/apps/carcanvas.png",
         "Mori": "https://raw.githubusercontent.com/coflyn/Mori/main/ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512%402x.png",
-        "rootshell": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/71/e6/9a/71e69a81-eee5-a79e-d5e3-405d9d1a8fd7/AppIcon-0-0-1x_U007epad-0-1-0-0-sRGB-85-220.png/512x512bb.jpg",
+        "VyseTV": "https://gitlab.com/ayman707-ux/vysetv/-/raw/main/ios/Runner/Assets.xcassets/AppIcon.appiconset/Icon-App-60x60@3x.png",
+        "Ymir-iOS": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/io.github.jmillz269.ymir-f0589928f315.png",
+        "DolphiniOS (nightly)": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/DolphiniOS-icon.png",
+        "ARMSX2 (Stable)": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/ARMSX2-icon.png",
         "VidGrab": "https://iamjhe08.github.io/repo/icons/com.t4mag0.vidgrab-512.png",
         "Husk": "https://raw.githubusercontent.com/Leviidev/Husk/main/src/app/Husk/Assets.xcassets/AppIcon.appiconset/Icon-Default.png",
         "RyukGram": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/30/e5/f2/30e5f206-5a5b-c586-5d94-619f69c53448/Placeholder.mill/400x400bb-75.png",
-        "RyukGram (Duplicate)": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/30/e5/f2/30e5f206-5a5b-c586-5d94-619f69c53448/Placeholder.mill/400x400bb-75.png"
+        "RyukGram (Duplicate)": "https://is1-ssl.mzstatic.com/image/thumb/PurpleSource211/v4/30/e5/f2/30e5f206-5a5b-c586-5d94-619f69c53448/Placeholder.mill/400x400bb-75.png",
+        "Apollo for Reddit": "https://raw.githubusercontent.com/Balackburn/Apollo/main/public/images/image_0.webp",
+        "NeoFreeBird-sideloaded-X": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.atebits.Tweetie2-37f8561448d6.png",
+        "Unbound": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.hammerandchisel.discord-6017971493d9.png",
+        "ytkace": "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/icons/com.google.ios.youtube-5b4570509eae.png"
     ]
 
     private func suggestedIcon(name: String, bundleID: String, source: String) -> some View {

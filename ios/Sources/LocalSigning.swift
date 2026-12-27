@@ -530,6 +530,7 @@ struct LocalSigningPage: View {
     @State private var showAdvancedSigning = false
     @State private var missingAdditionalProfile = false
     @State private var preferPairedInstall = false
+    @State private var offerPairedInstall = false
     @State private var needsInstallSetup = false
     @State private var replacementBundleID = ""
     @State private var bundleMessage: LocalizedStringKey?
@@ -770,6 +771,15 @@ struct LocalSigningPage: View {
 #if IPA_WATCH_ONDEVICE_INSTALL
         Section {
             DisclosureGroup("local-sign-advanced", isExpanded: $showAdvancedSigning) {
+#if IPA_WATCH_DIRECT_SCAN
+                Toggle("local-paired-prefer", isOn: $preferPairedInstall)
+                    .accessibilityIdentifier("ipa-watch-prefer-paired-install")
+                    .disabled(inProgress || !DirectInventory.hasPairing)
+                Text("local-paired-optional-guide").font(.caption).foregroundStyle(.secondary)
+                if !DirectInventory.hasPairing {
+                    Text("local-paired-pair-first").font(.caption).foregroundStyle(.secondary)
+                }
+#endif
 #if IPA_WATCH_WIDGET_SIGNING
                 Button("Add provisioning profiles") { pickingInput = .widgetProfiles }
                 if (try? WidgetProfileStore.paths().isEmpty) == false {
@@ -792,13 +802,8 @@ struct LocalSigningPage: View {
                 .disabled(inProgress)
 #if IPA_WATCH_ONDEVICE_INSTALL
 #if IPA_WATCH_DIRECT_SCAN
-            if DirectInventory.hasPairing && LoopbackInstallCoordinator.hasChain {
-                Toggle("local-paired-prefer", isOn: $preferPairedInstall)
-                    .accessibilityIdentifier("ipa-watch-prefer-paired-install")
-                    .disabled(inProgress)
-            }
             if installTransport == .paired {
-                Text("local-paired-requires-tunnel").font(.caption).foregroundStyle(.secondary)
+                Text("local-paired-active-method").font(.caption).foregroundStyle(.secondary)
             }
 #endif
             Button {
@@ -859,6 +864,14 @@ struct LocalSigningPage: View {
             }
             if let phase { ProgressView(phase) }
             if let status { Text(status).accessibilityIdentifier("ipa-watch-local-sign-status") }
+#if IPA_WATCH_DIRECT_SCAN && IPA_WATCH_ONDEVICE_INSTALL
+            if offerPairedInstall && !preferPairedInstall {
+                Text("local-paired-dns-guide").font(.caption).foregroundStyle(.secondary)
+                Button("local-paired-open-settings") { showAdvancedSigning = true }
+                    .accessibilityIdentifier("ipa-watch-paired-dns-help")
+                    .disabled(inProgress)
+            }
+#endif
 #if IPA_WATCH_WIDGET_SIGNING
             if missingAdditionalProfile {
                 Button("local-sign-add-needed-profile") { pickingInput = .widgetProfiles }
@@ -1183,6 +1196,7 @@ struct LocalSigningPage: View {
         let localIPA = inputs[.ipa]
         let chosen = source
         let transport = installTransport
+        offerPairedInstall = false
         missingAdditionalProfile = false
         let trimmedBundleID = replacementBundleID.trimmingCharacters(in: .whitespacesAndNewlines)
         let overrideID: String? = trimmedBundleID.isEmpty ? nil : trimmedBundleID
@@ -1277,7 +1291,9 @@ struct LocalSigningPage: View {
                         }
                     } catch {
                         try? FileManager.default.removeItem(at: signed.deletingLastPathComponent())
-                        status = LocalizedStringKey(LocalInstallDiagnostics.key(for: error))
+                        let diagnostic = LocalInstallDiagnostics.key(for: error)
+                        status = LocalizedStringKey(diagnostic)
+                        offerPairedInstall = diagnostic == "local-install-diag-dns"
                     }
 #else
                     if let delivery = SigningInstallHandoff.configured {

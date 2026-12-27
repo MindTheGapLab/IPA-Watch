@@ -2,6 +2,15 @@ import XCTest
 @testable import IPAWatch
 
 final class SourceCatalogTests: XCTestCase {
+    func testSelectedRYPOEmulatorsKeepDistinctCatalogIdentities() throws {
+        let url = try XCTUnwrap(URL(string: "https://raw.githubusercontent.com/Sami-Wali/ryP0-repository/main/repo.json"))
+        let data = Data(#"{"name": "ryP0 test selection", "apps": [{"name": "Ymir-iOS", "bundleIdentifier": "io.github.jmillz269.ymir", "versions": [{"version": "v0.4.3", "downloadURL": "https://github.com/JMillz269/Ymir-iOS/releases/download/v0.4.3/ymir-ios-arm64-3fefa614.ipa"}]}, {"name": "DolphiniOS (nightly)", "bundleIdentifier": "me.oatmealDome.DolphiniOS", "versions": [{"version": "5.0.0b6", "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly/dolphinios.ipa"}]}, {"name": "ARMSX2 (Stable)", "bundleIdentifier": "com.armsx2.stable", "versions": [{"version": "iOSv2.6.1", "downloadURL": "https://github.com/Sami-Wali/ryP0-repository/releases/download/nightly-2/armsx2-stable-iOSv2.6.1-bc656ab8376e.ipa"}]}]}"#.utf8)
+        let entries = try sourceApps(data, url: url)
+        XCTAssertEqual(entries.count, 3)
+        let expected: [String] = [sourceVariant("io.github.jmillz269.ymir", "Ymir-iOS"), sourceVariant("me.oatmealDome.DolphiniOS", "DolphiniOS (nightly)"), sourceVariant("com.armsx2.stable", "ARMSX2 (Stable)")]
+        XCTAssertEqual(Set(entries.compactMap(\.catalogVariant)), Set(expected))
+    }
+
     func testSourcePickerDeduplicatesCurrentSourceWithoutHidingVariants() throws {
         let url = try XCTUnwrap(URL(string: "https://example.org/"))
         let sameURL = try XCTUnwrap(URL(string: "https://EXAMPLE.org:443#duplicate"))

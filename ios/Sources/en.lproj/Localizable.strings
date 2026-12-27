@@ -719,3 +719,9 @@
 "local-paired-proxy-failed" = "Paired installation could not open the installation service (PROXY-03). No install submitted.";
 "local-paired-inventory-failed" = "Paired installation could not read installed apps (SCAN-04). No install submitted.";
 "local-paired-afc-failed" = "Paired installation could not connect to the file staging service (AFC-05). No install submitted.";
+
+"local-paired-active-method" = "Installation method: Paired (Beta). Change in Advanced signing settings.";
+"local-paired-optional-guide" = "Optional alternative to ordinary installation. Connect LocalDevVPN and turn this on only if you want to install through pairing.";
+"local-paired-pair-first" = "Pair this iPhone in Settings first.";
+"local-paired-dns-guide" = "The local HTTPS address could not be verified. Try another network or enable optional paired installation in Advanced settings after connecting LocalDevVPN.";
+"local-paired-open-settings" = "Open paired installation settings";

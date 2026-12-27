@@ -1545,6 +1545,24 @@ final class WatchStore: ObservableObject {
             notice = "already-tracked"
             return true
         }
+        if name == "VyseTV", bundleID == "com.vyse.vyseTv",
+           source.absoluteString == "https://gitlab.com/ayman707-ux/vysetvdownloads/-/releases/permalink/latest/downloads/VyseTV-unsigned.ipa" {
+            guard let site = try? await websites.check(source, direct: true, refresh: true),
+                  site.version != nil, site.asset != nil,
+                  site.bundleID?.caseInsensitiveCompare(bundleID) == .orderedSame else { return false }
+            if apps.contains(where: { $0.inMyApps && $0.bundleId?.caseInsensitiveCompare(bundleID) == .orderedSame }) {
+                notice = "already-tracked"
+                return true
+            }
+            guard let id = addWebsite(source.absoluteString, installed: installed, direct: true),
+                  let index = apps.firstIndex(where: { $0.id == id }) else { return false }
+            apps[index].name = name
+            apps[index].bundleId = bundleID
+            apps[index].sourceAddedBundleID = true
+            save()
+            await check(id)
+            return true
+        }
         guard let entries = try? await sources.read(source),
               let entry = entries.first(where: { $0.catalogVariant == identity && $0.latest != nil }) else {
             return false
